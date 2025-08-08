@@ -852,5 +852,81 @@ def test_dynamic_layouts():
         except Exception as e:
             print(f"❌ Error with {strategy.value}: {str(e)}")
 
+def generate_collages_incremental(image_dir: str, output_prefix: str, canvas_width: int, canvas_height: int,
+                                   strategy: PackingStrategy = PackingStrategy.GENETIC, size_strategy: str = "hierarchy",
+                                   bg_color=(248, 248, 248), border_color=(255, 255, 255),
+                                   spacing=15, border_size=5,
+                                   crop_focus="saliency", saliency_blend=0.6, edge_avoid=0.12, fill_full_page=True, treemap_boost=1.25):
+    """Generate collages with 1 to n images from the directory, saving each as a separate file."""
+    image_files = sorted([
+        f for f in os.listdir(image_dir)
+        if f.lower().endswith(('.png', '.jpg', '.jpeg'))
+    ])
+    n = len(image_files)
+    if n == 0:
+        print("No images found in directory.")
+        return
+    for k in range(1, n + 1):
+        print(f"\n--- Generating collage with {k} image(s) ---")
+        # Create a temp folder with only the first k images as symlinks or copies
+        temp_dir = os.path.join(image_dir, f"_temp_{k}")
+        if not os.path.exists(temp_dir):
+            os.makedirs(temp_dir)
+        # Remove any old files in temp_dir
+        for f in os.listdir(temp_dir):
+            os.remove(os.path.join(temp_dir, f))
+        # Copy or symlink the first k images
+        for fname in image_files[:k]:
+            src = os.path.join(image_dir, fname)
+            dst = os.path.join(temp_dir, fname)
+            if not os.path.exists(dst):
+                try:
+                    # Try symlink first (works on most systems)
+                    os.symlink(src, dst)
+                except Exception:
+                    # Fallback to copy
+                    import shutil
+                    shutil.copy2(src, dst)
+        generator = DynamicLayoutGenerator(canvas_width, canvas_height, spacing=spacing, border_size=border_size)
+        try:
+            collage = generator.create_dynamic_collage(
+                image_dir=temp_dir,
+                output_path=f"{output_prefix}_{k}.jpg",
+                strategy=strategy,
+                size_strategy=size_strategy,
+                bg_color=bg_color,
+                border_color=border_color,
+                crop_focus=crop_focus,
+                saliency_blend=saliency_blend,
+                edge_avoid=edge_avoid,
+                fill_full_page=fill_full_page,
+                treemap_boost=treemap_boost
+            )
+            print(f"✅ Successfully created collage with {k} image(s)")
+        except Exception as e:
+            print(f"❌ Error with {k} image(s): {str(e)}")
+        # Clean up temp_dir after use
+        for f in os.listdir(temp_dir):
+            os.remove(os.path.join(temp_dir, f))
+        os.rmdir(temp_dir)
+
 if __name__ == "__main__":
     test_dynamic_layouts()
+    # Generate incremental collages for all images in cluade
+    generate_collages_incremental(
+        image_dir="cluade",
+        output_prefix="collage_incremental",
+        canvas_width=4000,
+        canvas_height=6000,
+        strategy=PackingStrategy.GENETIC,
+        size_strategy="hierarchy",
+        bg_color=(248, 248, 248),
+        border_color=(255, 255, 255),
+        spacing=15,
+        border_size=5,
+        crop_focus="saliency",
+        saliency_blend=0.6,
+        edge_avoid=0.12,
+        fill_full_page=True,
+        treemap_boost=1.25
+    )
