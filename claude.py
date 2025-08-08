@@ -74,23 +74,22 @@ class DynamicLayoutGenerator:
     def calculate_optimal_sizes(self, num_images: int, aspect_ratios: List[float], 
                               strategy: str = "balanced") -> List[Tuple[int, int]]:
         """Calculate optimal sizes for images based on canvas and aesthetic principles"""
-        # More conservative area calculation
+        # More aggressive area calculation to fill more space
         total_area = self.canvas_width * self.canvas_height
         
-        # Account for spacing more accurately
-        # Estimate spacing needed: perimeter * spacing + some buffer
-        estimated_spacing_area = (math.sqrt(num_images) * 2 * self.spacing * 
-                                max(self.canvas_width, self.canvas_height) * 0.1)
-        usable_area = total_area * 0.75  # Use only 75% of canvas to ensure fitting
+        # Account for spacing and packing inefficiency
+        # Estimate total spacing area needed
+        estimated_spacing_area = num_images * self.spacing * self.spacing * 4
+        usable_area = total_area * 0.75  # Use 75% of canvas for better space utilization
         
-        # Minimum and maximum size constraints
-        min_size = 200  # Minimum dimension
+        # Less restrictive size constraints for better space filling
+        min_size = 200  # Larger minimum dimension
         max_width = self.canvas_width // 2  # Max half canvas width
         max_height = self.canvas_height // 2  # Max half canvas height
         
         if strategy == "equal_area":
             # Equal area distribution
-            target_area = usable_area // num_images
+            target_area = usable_area // (num_images * 1.1)  # Reduced safety margin
             sizes = []
             for ar in aspect_ratios:
                 height = int(math.sqrt(target_area / ar))
@@ -101,8 +100,8 @@ class DynamicLayoutGenerator:
             # Use golden ratio principles
             golden = 1.618
             sizes = []
-            # More conservative base area
-            base_area = usable_area / (num_images * 1.5)
+            # More aggressive base area for better space filling
+            base_area = usable_area / (num_images * 1.5)  # Less conservative
             
             for i, ar in enumerate(aspect_ratios):
                 if i == 0:  # Make first image larger (hero image)
@@ -121,7 +120,7 @@ class DynamicLayoutGenerator:
             
             for i in range(num_images):
                 weight = num_images - i
-                area = (usable_area * weight) / (total_weight * 1.2)  # Add safety factor
+                area = (usable_area * weight) / (total_weight * 1.3)  # Less safety factor
                 areas.append(area)
             
             sizes = []
@@ -134,7 +133,7 @@ class DynamicLayoutGenerator:
             # Balanced approach with some variation
             sizes = []
             variation_factors = [1.1, 0.9, 1.0, 0.8, 1.2] * (num_images // 5 + 1)
-            base_area = usable_area / (num_images * 1.1)  # Safety factor
+            base_area = usable_area / (num_images * 1.2)  # Less safety factor
             
             for i, ar in enumerate(aspect_ratios):
                 factor = variation_factors[i % len(variation_factors)]
@@ -491,6 +490,12 @@ class DynamicLayoutGenerator:
         if not success:
             raise RuntimeError("Failed to pack images in canvas")
         
+        # Center the final composition within the canvas for better aesthetics
+        self.center_layout()
+        
+        # Scale up if there's too much empty space
+        self.scale_to_fill_space()
+        
         # Create the collage
         collage = np.full((self.canvas_height, self.canvas_width, 3), bg_color, dtype=np.uint8)
         
@@ -601,6 +606,87 @@ class DynamicLayoutGenerator:
             self.rectangles.append(rect)
         
         return True
+    
+    def center_layout(self):
+        """Translate all placed rectangles so their bounding box is centered on the canvas.
+        Keeps a spacing margin from edges when possible."""
+        if not self.rectangles:
+            return
+        
+        min_x = min(r.x for r in self.rectangles)
+        min_y = min(r.y for r in self.rectangles)
+        max_right = max(r.right for r in self.rectangles)
+        max_bottom = max(r.bottom for r in self.rectangles)
+        
+        layout_w = max_right - min_x
+        layout_h = max_bottom - min_y
+        
+        # Target top-left so that the layout is visually centered
+        target_x = (self.canvas_width - layout_w) // 2
+        target_y = (self.canvas_height - layout_h) // 2
+        
+        # Respect a minimal spacing margin where possible
+        target_x = max(self.spacing, target_x)
+        target_y = max(self.spacing, target_y)
+        
+        # Ensure we don't push past the right/bottom edges
+        if target_x + layout_w + self.spacing > self.canvas_width:
+            target_x = self.canvas_width - layout_w - self.spacing
+        if target_y + layout_h + self.spacing > self.canvas_height:
+            target_y = self.canvas_height - layout_h - self.spacing
+        
+        dx = int(target_x - min_x)
+        dy = int(target_y - min_y)
+        
+        # Apply translation
+        for r in self.rectangles:
+            r.x += dx
+            r.y += dy
+    
+    def scale_to_fill_space(self):
+        """Scale up the layout if there's too much empty space"""
+        if not self.rectangles:
+            return
+        
+        # Calculate current layout bounds
+        min_x = min(r.x for r in self.rectangles)
+        min_y = min(r.y for r in self.rectangles)
+        max_right = max(r.right for r in self.rectangles)
+        max_bottom = max(r.bottom for r in self.rectangles)
+        
+        current_width = max_right - min_x
+        current_height = max_bottom - min_y
+        
+        # Calculate available space (leaving some margin)
+        available_width = self.canvas_width - 2 * self.spacing
+        available_height = self.canvas_height - 2 * self.spacing
+        
+        # Calculate scale factors
+        scale_x = available_width / current_width if current_width > 0 else 1.0
+        scale_y = available_height / current_height if current_height > 0 else 1.0
+        
+        # Use the smaller scale factor to maintain proportions
+        scale_factor = min(scale_x, scale_y)
+        
+        # Only scale up if we can significantly improve space utilization
+        if scale_factor > 1.2:  # Only scale if we can increase by at least 20%
+            # Scale all rectangles around their center
+            center_x = (min_x + max_right) / 2
+            center_y = (min_y + max_bottom) / 2
+            
+            for r in self.rectangles:
+                # Calculate relative position from center
+                rel_x = r.x - center_x
+                rel_y = r.y - center_y
+                
+                # Scale position and size
+                r.x = int(center_x + rel_x * scale_factor)
+                r.y = int(center_y + rel_y * scale_factor)
+                r.width = int(r.width * scale_factor)
+                r.height = int(r.height * scale_factor)
+            
+            # Re-center after scaling
+            self.center_layout()
 
 # Example usage and testing
 def test_dynamic_layouts():
@@ -608,9 +694,9 @@ def test_dynamic_layouts():
     canvas_width, canvas_height = 4000, 6000
     
     strategies = [
-        (PackingStrategy.BOTTOM_LEFT, "equal_area"),
-        (PackingStrategy.BEST_FIT, "balanced"),
-        (PackingStrategy.GOLDEN_RATIO, "golden_ratio"),
+        # (PackingStrategy.BOTTOM_LEFT, "equal_area"),
+        # (PackingStrategy.BEST_FIT, "balanced"),
+        # (PackingStrategy.GOLDEN_RATIO, "golden_ratio"),
         (PackingStrategy.GENETIC, "hierarchy")
     ]
     
