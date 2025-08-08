@@ -43,6 +43,7 @@ class PackingStrategy(Enum):
     BEST_FIT = "best_fit"
     GENETIC = "genetic"
     GOLDEN_RATIO = "golden_ratio"
+    TREEMAP = "treemap"  # New: full-coverage tiling
 
 class DynamicLayoutGenerator:
     def __init__(self, canvas_width: int, canvas_height: int, 
@@ -424,12 +425,150 @@ class DynamicLayoutGenerator:
             individual[i], individual[j] = individual[j], individual[i]
         return individual
     
+    def _to_rgb(self, img, bg_color=(255, 255, 255)):
+        """Ensure image is RGB. If RGBA, composite onto bg_color."""
+        if len(img.shape) == 3 and img.shape[2] == 4:
+            alpha = img[:, :, 3:4] / 255.0
+            rgb_img = np.full((*img.shape[:2], 3), bg_color, dtype=np.uint8)
+            for j in range(3):
+                rgb_img[:, :, j] = (img[:, :, j] * alpha[:, :, 0] + bg_color[j] * (1 - alpha[:, :, 0])).astype(np.uint8)
+            return rgb_img
+        if len(img.shape) == 2:
+            return np.repeat(img[:, :, None], 3, axis=2).astype(np.uint8)
+        return img[:, :, :3]
+    
+    def _saliency_center(self, img_rgb: np.ndarray) -> Tuple[float, float]:
+        """Approximate saliency center using gradient magnitude centroid."""
+        gray = (0.299 * img_rgb[:, :, 0] + 0.587 * img_rgb[:, :, 1] + 0.114 * img_rgb[:, :, 2]).astype(np.float32)
+        # Gradient magnitude
+        gy, gx = np.gradient(gray)
+        mag = np.sqrt(gx * gx + gy * gy) + 1e-6
+        total = float(mag.sum())
+        h, w = gray.shape
+        if total <= 0:
+            return w / 2.0, h / 2.0
+        xs = np.arange(w, dtype=np.float32)
+        ys = np.arange(h, dtype=np.float32)
+        cx = float((mag.sum(axis=0) * xs).sum() / total)
+        cy = float((mag.sum(axis=1) * ys).sum() / total)
+        return cx, cy
+    
+    def _resize_cover(self, img_rgb: np.ndarray, dst_w: int, dst_h: int, crop_focus: str = "saliency", saliency_blend: float = 0.5, edge_avoid: float = 0.12) -> np.ndarray:
+        """Resize with cover fit and crop. If saliency center sits near edges (risk of over-crop),
+        blend with image center. saliency_blend in [0..1] controls how much to trust saliency.
+        edge_avoid is a fraction of min(dim) considered too close to edge."""
+        if dst_w <= 0 or dst_h <= 0:
+            return np.zeros((max(1, dst_h), max(1, dst_w), 3), dtype=np.uint8)
+        h, w = img_rgb.shape[:2]
+        if h == 0 or w == 0:
+            return np.zeros((dst_h, dst_w, 3), dtype=np.uint8)
+        # Compute scale to fully cover target
+        scale = max(dst_w / w, dst_h / h)
+        new_w = max(1, int(math.ceil(w * scale)))
+        new_h = max(1, int(math.ceil(h * scale)))
+        pil = Image.fromarray(img_rgb)
+        pil = pil.resize((new_w, new_h), Image.Resampling.LANCZOS)
+        # Determine crop center
+        cx = new_w / 2.0
+        cy = new_h / 2.0
+        if crop_focus == "saliency":
+            sx, sy = self._saliency_center(np.array(pil))
+            # If saliency is too close to an edge, blend back toward center to avoid over-cropping
+            min_dim = float(min(new_w, new_h))
+            too_edge = (min(sx, new_w - sx, sy, new_h - sy) < edge_avoid * min_dim)
+            blend = saliency_blend * (0.5 if too_edge else 1.0)
+            cx = (1 - blend) * cx + blend * sx
+            cy = (1 - blend) * cy + blend * sy
+        # Clamp crop window
+        left = int(max(0, min(cx - dst_w / 2.0, new_w - dst_w)))
+        top = int(max(0, min(cy - dst_h / 2.0, new_h - dst_h)))
+        pil = pil.crop((left, top, left + dst_w, top + dst_h))
+        return np.array(pil, dtype=np.uint8)
+    
+    def _treemap_split(self, weights: List[float], x: int, y: int, w: int, h: int, horizontal_first: Optional[bool] = None) -> List[Tuple[int, int, int, int]]:
+        """Simple recursive slice-and-dice treemap that fills the region exactly."""
+        if not weights:
+            return []
+        if len(weights) == 1:
+            return [(int(x), int(y), int(w), int(h))]
+        total = float(sum(weights))
+        if total <= 0:
+            # fall back to equal split
+            weights = [1.0 for _ in weights]
+            total = float(len(weights))
+        # Decide split orientation by current aspect if not provided
+        if horizontal_first is None:
+            horizontal_first = (w >= h)
+        # Partition weights into two groups with sums as equal as possible
+        half = total / 2.0
+        acc = 0.0
+        idx = 0
+        for i, wt in enumerate(weights):
+            if acc + wt > half and i > 0:
+                idx = i
+                break
+            acc += wt
+            idx = i + 1
+        left_weights = weights[:idx]
+        right_weights = weights[idx:]
+        sum_left = sum(left_weights)
+        sum_right = sum(right_weights)
+        if horizontal_first:
+            # vertical split (left/right)
+            gap = self.spacing
+            split_w = 0 if total == 0 else int(round((w - gap) * (sum_left / total)))
+            left_rects = self._treemap_split(left_weights, x, y, split_w, h, not horizontal_first)
+            right_rects = self._treemap_split(right_weights, x + split_w + gap, y, w - split_w - gap, h, not horizontal_first)
+            return left_rects + right_rects
+        else:
+            # horizontal split (top/bottom)
+            gap = self.spacing
+            split_h = 0 if total == 0 else int(round((h - gap) * (sum_left / total)))
+            top_rects = self._treemap_split(left_weights, x, y, w, split_h, not horizontal_first)
+            bottom_rects = self._treemap_split(right_weights, x, y + split_h + gap, w, h - split_h - gap, not horizontal_first)
+            return top_rects + bottom_rects
+
+    def treemap_packing(self, num_images: int, size_strategy: str = "hierarchy", last_tile_boost: float = 1.25) -> bool:
+        """Generate rectangles that tile the canvas using a treemap. Applies a small boost to the smallest tile
+        to avoid overly thin slices and improve visibility."""
+        if num_images <= 0:
+            self.rectangles = []
+            return True
+        # weights: hierarchy -> decreasing weights, balanced/equal -> equal
+        if size_strategy == "hierarchy":
+            weights = list(range(num_images, 0, -1))
+        else:
+            weights = [1] * num_images
+        # Smooth very small tiles (bottom quartile) and boost the smallest
+        avg_w = sum(weights) / len(weights)
+        small_idx = sorted(range(len(weights)), key=lambda i: weights[i])[:max(1, len(weights)//4)]
+        for i in small_idx:
+            weights[i] = max(weights[i], 0.6 * avg_w)
+        # Boost the smallest a bit to increase width
+        smallest = min(range(len(weights)), key=lambda i: weights[i])
+        weights[smallest] *= last_tile_boost
+        # Build rects
+        x0 = self.spacing
+        y0 = self.spacing
+        w0 = self.canvas_width - 2 * self.spacing
+        h0 = self.canvas_height - 2 * self.spacing
+        rects = self._treemap_split(weights, x0, y0, w0, h0)
+        self.rectangles = [Rectangle(x, y, max(1, w), max(1, h), i, 1.0) for i, (x, y, w, h) in enumerate(rects)]
+        return True
+
     def create_dynamic_collage(self, image_dir: str, output_path: str,
                              strategy: PackingStrategy = PackingStrategy.BEST_FIT,
                              size_strategy: str = "balanced",
                              bg_color: Tuple[int, int, int] = (255, 255, 255),
-                             border_color: Tuple[int, int, int] = (255, 255, 255)):
-        """Create a dynamic collage with optimal packing"""
+                             border_color: Tuple[int, int, int] = (255, 255, 255),
+                             crop_focus: str = "saliency",
+                             saliency_blend: float = 0.6,
+                             edge_avoid: float = 0.12,
+                             fill_full_page: bool = True,
+                             treemap_boost: float = 1.25):
+        """Create a dynamic collage with optimal packing and cover-fit crops.
+        saliency_blend blends saliency with center to avoid harsh crops; edge_avoid reduces edge-hugging crops.
+        treemap_boost increases the smallest tile width slightly in treemap mode."""
         
         # Get image files and aspect ratios
         image_files = sorted([
@@ -474,6 +613,8 @@ class DynamicLayoutGenerator:
             sizes = self.calculate_optimal_sizes(num_images, aspect_ratios, "golden_ratio")
             rectangles = [Rectangle(0, 0, w, h, i, ar) for i, ((w, h), ar) in enumerate(zip(sizes, aspect_ratios))]
             success = self.best_fit_packing(rectangles)
+        elif strategy == PackingStrategy.TREEMAP:
+            success = self.treemap_packing(len(image_files), size_strategy, last_tile_boost=treemap_boost)
         
         if not success:
             print("Warning: Could not pack all images optimally, trying simpler approach...")
@@ -490,48 +631,37 @@ class DynamicLayoutGenerator:
         if not success:
             raise RuntimeError("Failed to pack images in canvas")
         
-        # Center the final composition within the canvas for better aesthetics
+        # Center and optionally scale up
         self.center_layout()
-        
-        # Scale up if there's too much empty space
         self.scale_to_fill_space()
+        
+        # If we still have low utilization and want full-page coverage, switch to treemap tiling
+        total_image_area = sum(r.area for r in self.rectangles)
+        utilization_ratio = total_image_area / (self.canvas_width * self.canvas_height)
+        if fill_full_page and utilization_ratio < 0.85 and strategy != PackingStrategy.TREEMAP:
+            print(f"Utilization {utilization_ratio:.2f} too low -> switching to TREEMAP tiling")
+            self.treemap_packing(len(image_files), size_strategy, last_tile_boost=treemap_boost)
         
         # Create the collage
         collage = np.full((self.canvas_height, self.canvas_width, 3), bg_color, dtype=np.uint8)
         
         for rect in self.rectangles:
             if rect.image_index < len(image_files):
-                # Load and resize image
+                # Load and convert to RGB
                 img = io.imread(os.path.join(image_dir, image_files[rect.image_index]))
+                img_rgb = self._to_rgb(img, bg_color)
                 
-                # Handle RGBA to RGB conversion if needed
-                if len(img.shape) > 2 and img.shape[2] == 4:
-                    alpha = img[:, :, 3:4] / 255.0
-                    rgb_img = np.full((*img.shape[:2], 3), bg_color, dtype=np.uint8)
-                    for j in range(3):
-                        rgb_img[:, :, j] = (img[:, :, j] * alpha[:, :, 0] + 
-                                          bg_color[j] * (1 - alpha[:, :, 0])).astype(np.uint8)
-                    img = rgb_img
+                # Fit with cover + crop (saliency or center)
+                target_w = max(1, rect.width - 2 * self.border_size)
+                target_h = max(1, rect.height - 2 * self.border_size)
+                fitted = self._resize_cover(img_rgb, target_w, target_h, crop_focus=crop_focus, saliency_blend=saliency_blend, edge_avoid=edge_avoid)
                 
-                # Resize image to fit rectangle (accounting for border)
-                target_w = rect.width - 2 * self.border_size
-                target_h = rect.height - 2 * self.border_size
-                
-                if target_w > 0 and target_h > 0:
-                    img_resized = transform.resize(
-                        img, (target_h, target_w), 
-                        preserve_range=True, anti_aliasing=True, order=3
-                    ).astype(np.uint8)
-                    
-                    # Add border
-                    img_with_border = self.add_border(img_resized, border_color, self.border_size)
-                    
-                    # Place in collage
-                    h, w = img_with_border.shape[:2]
-                    end_y = min(rect.y + h, self.canvas_height)
-                    end_x = min(rect.x + w, self.canvas_width)
-                    
-                    collage[rect.y:end_y, rect.x:end_x] = img_with_border[:end_y-rect.y, :end_x-rect.x, :3]
+                # Add border and paste
+                img_with_border = self.add_border(fitted, border_color, self.border_size)
+                h, w = img_with_border.shape[:2]
+                end_y = min(rect.y + h, self.canvas_height)
+                end_x = min(rect.x + w, self.canvas_width)
+                collage[rect.y:end_y, rect.x:end_x] = img_with_border[:end_y-rect.y, :end_x-rect.x, :3]
         
         # Save result
         io.imsave(output_path, collage)
