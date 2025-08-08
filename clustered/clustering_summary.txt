@@ -1,0 +1,16 @@
+Clustering Summary
+==================================================
+Total images: 44
+Method used: Silhouette
+Number of clusters: 5
+Optimal k suggestions:
+  Elbow: 4
+  Silhouette: 5
+  Gap: 20
+
+Cluster sizes:
+  Cluster 0: 8 images
+  Cluster 2: 6 images
+  Cluster 4: 16 images
+  Cluster 3: 7 images
+  Cluster 1: 7 images
