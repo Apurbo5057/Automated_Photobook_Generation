@@ -10,6 +10,10 @@ import numpy as np
 from datetime import datetime
 import traceback
 import logging
+from dotenv import load_dotenv
+import os
+
+load_dotenv()
 
 # Import your existing classes
 from Image_filter import ImageFilterService
@@ -44,18 +48,18 @@ class PhotobookService:
     """Main service class for processing photobook requests"""
     
     def __init__(self):
-        self.imgbb_api_key = "ab0d5d0d0a2c3ae40977a208fb983801"
+        self.imgbb_api_key = os.getenv("IMGBB_API_KEY")
         self.imgbb_upload_url = "https://api.imgbb.com/1/upload"
         
         # Initialize services
         self.filter_service = ImageFilterService(
             blur_threshold=100.0,
             similarity_threshold=0.90,
-            request_timeout=30
+            request_timeout=60
         )
         
         self.clustering_service = ImageClusteringService(
-            request_timeout=30
+            request_timeout=60
         )
         
         self.collage_generator = TreemapCollageGenerator(

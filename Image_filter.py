@@ -21,7 +21,7 @@ class ImageFilterService:
     """
     
     def __init__(self, blur_threshold: float = 100.0, similarity_threshold: float = 0.95, 
-                 request_timeout: int = 30):
+                 request_timeout: int = 60):
         """
         Initialize the Image Filter Service.
         
@@ -469,7 +469,7 @@ def test_image_filter():
     filter_service = ImageFilterService(
         blur_threshold=100.0,        # Adjust based on your needs
         similarity_threshold=0.95,   # High threshold for strict similarity
-        request_timeout=30
+        request_timeout=60
     )
     
     try:
