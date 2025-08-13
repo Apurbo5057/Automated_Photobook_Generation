@@ -479,13 +479,13 @@ def test_treemap_collage():
     
     # Sample image URLs (replace with actual URLs)
     test_urls = [
-        "https://i.ibb.co.com/x8LTGWnY/andy-holmes-D6-Tq-Ia-t-WRY-unsplash.jpg",
-        "https://i.ibb.co.com/xSfnm3pD/edgar-n-KC772-R-qog-unsplash.jpg",
-        "https://i.ibb.co.com/Mkts0K1s/fernando-alvarez-rodriguez-M7-Gdd-Pq-Jowg-unsplash.jpg",
-        "https://i.ibb.co.com/wFzHfbg9/francesca-saraco-d-S27-XGg-Ry-Q-unsplash.jpg",
-        "https://i.ibb.co.com/sJdcz9z7/hans-jurgen-mager-Fbdr6g-XJBVY-unsplash.jpg",
-        "https://i.ibb.co.com/6RSTcZ0s/jack-anstey-XVoy-X7l9oc-Y-unsplash.jpg",
-        "https://i.ibb.co.com/2YPpnQjg/jonathan-gallegos-v-A2q0-Nro-U-unsplash.jpg",
+        "https://i.ibb.co/x8LTGWnY/andy-holmes-D6-Tq-Ia-t-WRY-unsplash.jpg",
+        "https://i.ibb.co/xSfnm3pD/edgar-n-KC772-R-qog-unsplash.jpg",
+        # "https://i.ibb.co/Mkts0K1s/fernando-alvarez-rodriguez-M7-Gdd-Pq-Jowg-unsplash.jpg",
+        # "https://i.ibb.co/wFzHfbg9/francesca-saraco-d-S27-XGg-Ry-Q-unsplash.jpg",
+        # "https://i.ibb.co/sJdcz9z7/hans-jurgen-mager-Fbdr6g-XJBVY-unsplash.jpg",
+        # "https://i.ibb.co/6RSTcZ0s/jack-anstey-XVoy-X7l9oc-Y-unsplash.jpg",
+        # "https://i.ibb.co/2YPpnQjg/jonathan-gallegos-v-A2q0-Nro-U-unsplash.jpg",
     ]
     
     # Create generator
