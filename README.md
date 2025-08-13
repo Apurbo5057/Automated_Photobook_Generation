@@ -140,6 +140,37 @@ curl -X POST "http://localhost:8000/process-day?day_name=test_day" \
     ]
   }'
 ```
+### Response 
+```json
+{
+    "status": "success",
+    "day_name": "test_day",
+    "result": {
+        "day_name": "test_day",
+        "original_image_count": 8,
+        "description_page": "https://i.ibb.co/5g7bPSHJ/test-day-description.jpg",
+        "collage_images": ["https://i.ibb.co/MDPw1gWR/test-day-cluster-0-collage.jpg", "https://i.ibb.co/zHsw0gcx/test-day-cluster-1-collage.jpg", "https://i.ibb.co/vCx0ZBt7/test-day-cluster-2-collage.jpg"],
+        "processing_stats": {
+            "filtering": {
+                "kept": 8,
+                "removed_blur": 0,
+                "removed_similarity": 0,
+                "total_removed": 0
+            },
+            "clustering": {
+                "num_clusters": 3,
+                "cluster_sizes": {
+                    "cluster_0": 4,
+                    "cluster_1": 2,
+                    "cluster_2": 2
+                }
+            },
+            "collages_created": 3
+        }
+    }
+}
+```
+
 
 ## 🏗️ Project Structure
 
