@@ -17,7 +17,7 @@ load_dotenv()
 
 # Import your existing classes
 from Image_filter import ImageFilterService
-from Image_clustering import ImageClusteringService
+from new_image_clustering import ImageClusteringService
 from TreeMap_collage_creation import TreemapCollageGenerator
 
 # Configure logging

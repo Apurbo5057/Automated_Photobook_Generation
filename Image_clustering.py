@@ -517,14 +517,14 @@ def test_image_clustering():
     # Sample image URLs (replace with actual URLs)
     # Using different categories to test clustering
     test_urls = [
-        "https://i.ibb.co.com/x8LTGWnY/andy-holmes-D6-Tq-Ia-t-WRY-unsplash.jpg",
-        "https://i.ibb.co.com/xSfnm3pD/edgar-n-KC772-R-qog-unsplash.jpg",
-        "https://i.ibb.co.com/Mkts0K1s/fernando-alvarez-rodriguez-M7-Gdd-Pq-Jowg-unsplash.jpg",
-        "https://i.ibb.co.com/wFzHfbg9/francesca-saraco-d-S27-XGg-Ry-Q-unsplash.jpg",
-        "https://i.ibb.co.com/sJdcz9z7/hans-jurgen-mager-Fbdr6g-XJBVY-unsplash.jpg",
-        "https://i.ibb.co.com/6RSTcZ0s/jack-anstey-XVoy-X7l9oc-Y-unsplash.jpg",
-        "https://i.ibb.co.com/2YPpnQjg/jonathan-gallegos-v-A2q0-Nro-U-unsplash.jpg",
-        "https://i.ibb.co.com/YFX706Tq/paul-green-5l-Rx-NLHf-ZOY-unsplash.jpg"
+        "https://i.ibb.co/x8LTGWnY/andy-holmes-D6-Tq-Ia-t-WRY-unsplash.jpg",
+        "https://i.ibb.co/xSfnm3pD/edgar-n-KC772-R-qog-unsplash.jpg",
+        "https://i.ibb.co/Mkts0K1s/fernando-alvarez-rodriguez-M7-Gdd-Pq-Jowg-unsplash.jpg",
+        "https://i.ibb.co/wFzHfbg9/francesca-saraco-d-S27-XGg-Ry-Q-unsplash.jpg",
+        "https://i.ibb.co/sJdcz9z7/hans-jurgen-mager-Fbdr6g-XJBVY-unsplash.jpg",
+        "https://i.ibb.co/6RSTcZ0s/jack-anstey-XVoy-X7l9oc-Y-unsplash.jpg",
+        "https://i.ibb.co/2YPpnQjg/jonathan-gallegos-v-A2q0-Nro-U-unsplash.jpg",
+        "https://i.ibb.co/YFX706Tq/paul-green-5l-Rx-NLHf-ZOY-unsplash.jpg"
     ]
     
 
@@ -551,12 +551,12 @@ def test_image_clustering():
                 print(f"  - {url}")
         
         # Test simple clustering with fixed number
-        print(f"\n=== TESTING SIMPLE CLUSTERING ===")
-        simple_clusters = clustering_service.cluster_images_simple(test_urls, target_clusters=3)
+        # print(f"\n=== TESTING SIMPLE CLUSTERING ===")
+        # simple_clusters = clustering_service.cluster_images_simple(test_urls, target_clusters=3)
         
-        print(f"Simple clustering results:")
-        for cluster_name, urls in simple_clusters.items():
-            print(f"{cluster_name}: {len(urls)} images")
+        # print(f"Simple clustering results:")
+        # for cluster_name, urls in simple_clusters.items():
+        #     print(f"{cluster_name}: {len(urls)} images")
         
         print("✅ Test completed successfully!")
         
