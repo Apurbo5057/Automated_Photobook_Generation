@@ -3,9 +3,8 @@ FROM python:3.9-slim
 # Set working directory
 WORKDIR /app
 
-# Install system dependencies (added git here)
+# Install system dependencies (removed git as it's no longer needed after removing Git-based deps)
 RUN apt-get update && apt-get install -y \
-    git \
     build-essential \
     libgl1-mesa-glx \
     libglib2.0-0 \
@@ -13,7 +12,6 @@ RUN apt-get update && apt-get install -y \
     libxext6 \
     libxrender-dev \
     libgomp1 \
-    fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first for better caching
