@@ -30,6 +30,17 @@ app = FastAPI(
     version="1.0.0"
 )
 
+@app.on_event("startup")
+async def startup_event():
+    """Initialize services on startup"""
+    logger.info("FastAPI startup event triggered")
+    try:
+        # Don't initialize service here, just log that we're ready
+        logger.info("Application startup completed - services will be initialized on first use")
+    except Exception as e:
+        logger.error(f"Startup error: {str(e)}")
+        # Don't raise the error to allow the service to start anyway
+
 # Pydantic models for request/response
 class DayData(BaseModel):
     description: str = Field(..., description="Description text for the day")
@@ -48,26 +59,43 @@ class PhotobookService:
     """Main service class for processing photobook requests"""
     
     def __init__(self):
-        self.imgbb_api_key = os.getenv("IMGBB_API_KEY") | "ab0d5d0d0a2c3ae40977a208fb983801"
-        self.imgbb_upload_url = "https://api.imgbb.com/1/upload"
+        logger.info("Initializing PhotobookService...")
         
-        # Initialize services
-        self.filter_service = ImageFilterService(
-            blur_threshold=100.0,
-            similarity_threshold=0.90,
-            request_timeout=60
-        )
-        
-        self.clustering_service = ImageClusteringService(
-            request_timeout=60
-        )
-        
-        self.collage_generator = TreemapCollageGenerator(
-            canvas_width=1200,
-            canvas_height=1600,
-            spacing=4,
-            border_size=2
-        )
+        try:
+            self.imgbb_api_key = os.getenv("IMGBB_API_KEY") or "ab0d5d0d0a2c3ae40977a208fb983801"
+            self.imgbb_upload_url = "https://api.imgbb.com/1/upload"
+            logger.info("API configuration loaded")
+            
+            # Initialize services with error handling
+            logger.info("Initializing ImageFilterService...")
+            self.filter_service = ImageFilterService(
+                blur_threshold=100.0,
+                similarity_threshold=0.90,
+                request_timeout=60
+            )
+            logger.info("ImageFilterService initialized successfully")
+            
+            logger.info("Initializing ImageClusteringService...")
+            self.clustering_service = ImageClusteringService(
+                request_timeout=60
+            )
+            logger.info("ImageClusteringService initialized successfully")
+            
+            logger.info("Initializing TreemapCollageGenerator...")
+            self.collage_generator = TreemapCollageGenerator(
+                canvas_width=1200,
+                canvas_height=1600,
+                spacing=4,
+                border_size=2
+            )
+            logger.info("TreemapCollageGenerator initialized successfully")
+            
+            logger.info("PhotobookService initialization completed successfully")
+            
+        except Exception as e:
+            logger.error(f"Error during PhotobookService initialization: {str(e)}")
+            logger.error(traceback.format_exc())
+            raise
     
     def create_description_page(self, description: str, day_name: str, 
                               canvas_width: int = 1200, canvas_height: int = 1600) -> np.ndarray:
@@ -88,15 +116,53 @@ class PhotobookService:
         draw = ImageDraw.Draw(img)
         
         # Try to use a nice font, fallback to default if not available
-        try:
-            title_font = ImageFont.truetype("EagleHorizonP.ttf", 48)
-            text_font = ImageFont.truetype("RusticRoadway.otf", 24)
-        except:
+        title_font = None
+        text_font = None
+        
+        # Try to load custom fonts with multiple fallback options
+        font_paths = [
+            "EagleHorizonP.ttf",
+            "/app/EagleHorizonP.ttf",
+            "./EagleHorizonP.ttf"
+        ]
+        
+        for font_path in font_paths:
+            try:
+                if os.path.exists(font_path):
+                    title_font = ImageFont.truetype(font_path, 48)
+                    break
+            except Exception as e:
+                logger.warning(f"Could not load title font from {font_path}: {e}")
+                continue
+        
+        font_paths = [
+            "RusticRoadway.otf", 
+            "/app/RusticRoadway.otf",
+            "./RusticRoadway.otf"
+        ]
+        
+        for font_path in font_paths:
+            try:
+                if os.path.exists(font_path):
+                    text_font = ImageFont.truetype(font_path, 24)
+                    break
+            except Exception as e:
+                logger.warning(f"Could not load text font from {font_path}: {e}")
+                continue
+        
+        # Use default font if custom fonts couldn't be loaded
+        if title_font is None:
             try:
                 title_font = ImageFont.load_default()
-                text_font = ImageFont.load_default()
+                logger.info("Using default font for title")
             except:
                 title_font = ImageFont.load_default()
+                
+        if text_font is None:
+            try:
+                text_font = ImageFont.load_default()
+                logger.info("Using default font for text")
+            except:
                 text_font = ImageFont.load_default()
         
         # Colors
@@ -379,8 +445,16 @@ class PhotobookService:
                 message=f"Failed to process photobook: {str(e)}"
             )
 
-# Initialize service
-photobook_service = PhotobookService()
+# Global service instance - will be initialized on first use
+photobook_service = None
+
+def get_photobook_service():
+    """Get or create the photobook service instance"""
+    global photobook_service
+    if photobook_service is None:
+        logger.info("Creating PhotobookService instance...")
+        photobook_service = PhotobookService()
+    return photobook_service
 
 @app.get("/")
 async def root():
@@ -395,15 +469,45 @@ async def root():
 @app.get("/health")
 async def health():
     """Detailed health check"""
-    return {
-        "status": "healthy",
-        "services": {
-            "filter_service": "initialized",
-            "clustering_service": "initialized", 
-            "collage_generator": "initialized"
-        },
-        "timestamp": datetime.now().isoformat()
-    }
+    try:
+        # Simple health check without initializing heavy services
+        return {
+            "status": "healthy",
+            "services": {
+                "fastapi": "running",
+                "timestamp": datetime.now().isoformat()
+            }
+        }
+    except Exception as e:
+        logger.error(f"Health check failed: {str(e)}")
+        return {
+            "status": "unhealthy",
+            "error": str(e),
+            "timestamp": datetime.now().isoformat()
+        }
+
+@app.get("/health/deep")
+async def health_deep():
+    """Deep health check that initializes services"""
+    try:
+        # Try to get the service instance to check if it can be initialized
+        service = get_photobook_service()
+        return {
+            "status": "healthy",
+            "services": {
+                "filter_service": "initialized",
+                "clustering_service": "initialized", 
+                "collage_generator": "initialized"
+            },
+            "timestamp": datetime.now().isoformat()
+        }
+    except Exception as e:
+        logger.error(f"Deep health check failed: {str(e)}")
+        return {
+            "status": "unhealthy",
+            "error": str(e),
+            "timestamp": datetime.now().isoformat()
+        }
 
 @app.post("/process-photobook", response_model=PhotobookResponse)
 async def process_photobook(request: PhotobookRequest):
@@ -429,7 +533,8 @@ async def process_photobook(request: PhotobookRequest):
             logger.warning(f"No image URLs provided for {day_name}")
     
     try:
-        result = await photobook_service.process_photobook(request)
+        service = get_photobook_service()
+        result = await service.process_photobook(request)
         return result
         
     except Exception as e:
@@ -445,7 +550,8 @@ async def process_single_day(day_name: str, day_data: DayData):
     logger.info(f"Processing single day: {day_name}")
     
     try:
-        result = await photobook_service.process_day(day_name, day_data)
+        service = get_photobook_service()
+        result = await service.process_day(day_name, day_data)
         return {
             "status": "success",
             "day_name": day_name,
@@ -458,4 +564,4 @@ async def process_single_day(day_name: str, day_data: DayData):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8080)
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get('PORT', 8080)), log_level="info")

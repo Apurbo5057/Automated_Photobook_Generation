@@ -1,5 +1,4 @@
 import io
-import torch
 import requests
 import numpy as np
 from PIL import Image
@@ -8,8 +7,22 @@ from sklearn.cluster import KMeans, DBSCAN
 from sklearn.metrics import silhouette_score
 from collections import defaultdict
 import warnings
-from sentence_transformers import SentenceTransformer
 import cv2
+
+# Import torch and sentence_transformers with error handling
+try:
+    import torch
+    TORCH_AVAILABLE = True
+except ImportError:
+    TORCH_AVAILABLE = False
+    print("Warning: torch not available, some features may be limited")
+
+try:
+    from sentence_transformers import SentenceTransformer
+    SENTENCE_TRANSFORMERS_AVAILABLE = True
+except ImportError:
+    SENTENCE_TRANSFORMERS_AVAILABLE = False
+    print("Warning: sentence_transformers not available, using fallback clustering")
 
 # Suppress sklearn warnings for cleaner output
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -34,16 +47,23 @@ class ImageClusteringService:
         self.request_timeout = request_timeout
         
         # Initialize device
-        self.device = device if device else ("cuda" if torch.cuda.is_available() else "cpu")
+        if TORCH_AVAILABLE:
+            self.device = device if device else ("cuda" if torch.cuda.is_available() else "cpu")
+        else:
+            self.device = "cpu"
         print(f"Using device: {self.device}")
         
         # Initialize Sentence Transformer model (much more memory efficient)
-        print(f"Loading Sentence Transformer model: {model_name}")
-        try:
-            self.model = SentenceTransformer(model_name, device=self.device)
-            print("Model loaded successfully!")
-        except Exception as e:
-            print(f"Failed to load {model_name}, falling back to basic visual features")
+        if SENTENCE_TRANSFORMERS_AVAILABLE:
+            print(f"Loading Sentence Transformer model: {model_name}")
+            try:
+                self.model = SentenceTransformer(model_name, device=self.device)
+                print("Model loaded successfully!")
+            except Exception as e:
+                print(f"Failed to load {model_name}, falling back to basic visual features: {e}")
+                self.model = None
+        else:
+            print("Sentence transformers not available, using basic visual features")
             self.model = None
             
     def download_image(self, url: str) -> Optional[Image.Image]:
