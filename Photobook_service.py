@@ -48,7 +48,7 @@ class PhotobookService:
     """Main service class for processing photobook requests"""
     
     def __init__(self):
-        self.imgbb_api_key = os.getenv("IMGBB_API_KEY")
+        self.imgbb_api_key = os.getenv("IMGBB_API_KEY") | "ab0d5d0d0a2c3ae40977a208fb983801"
         self.imgbb_upload_url = "https://api.imgbb.com/1/upload"
         
         # Initialize services
@@ -458,4 +458,4 @@ async def process_single_day(day_name: str, day_data: DayData):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    uvicorn.run(app, host="0.0.0.0", port=8080)
