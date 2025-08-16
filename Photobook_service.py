@@ -15,6 +15,7 @@ import os
 import json
 import google.generativeai as genai
 import uuid
+import urllib.parse
 from collections import OrderedDict
 
 load_dotenv()
@@ -80,9 +81,8 @@ class PhotobookService:
                 logger.warning("GEMINI_API_KEY not found - AI cover generation will be disabled")
                 self.gemini_client = None
             
-            # Runware.ai configuration
-            self.runware_api_key = "CU9xi1ZLJKK5SwScOKqZWie6soCKXviL"
-            self.runware_url = "https://api.runware.ai/v1"
+            # Pollinations.ai configuration
+            self.pollinations_url = "https://image.pollinations.ai/prompt"
             
             logger.info("API configuration loaded")
             
@@ -311,47 +311,55 @@ class PhotobookService:
         if not self.gemini_client:
             # Fallback prompt if Gemini is not available
             combined_desc = " ".join(descriptions)
-            return f"A beautiful photobook {cover_type} cover inspired by travel and memories, featuring {combined_desc[:100]}..."
+            return f"Photobook {cover_type.title()} Cover Page, full page artwork with no borders or background gaps. Theme: Travel memories featuring {combined_desc[:100]}... Ultra-detailed, cinematic, realistic composition, professional photobook cover design, no watermark."
         
         try:
             # Combine all descriptions
             all_descriptions = "\n".join(descriptions)
             
             prompt_instruction = f"""
-            Based on the following photobook descriptions, generate a creative and visually appealing prompt for an AI image generator to create a {cover_type} cover for this photobook.
-            
+            Based on the following photobook descriptions, generate a creative and visually appealing prompt for Pollinations.ai to create a {cover_type} cover for this photobook.
+
             Photobook descriptions:
             {all_descriptions}
-            
-            Requirements for the {cover_type} cover prompt:
-            - Should reflect the main themes and locations mentioned
-            - Should be suitable for a photobook cover
-            - Should include text space for the title
-            - Should be artistic and professional looking
-            - Should capture the essence of the travel/experience described
-            - Keep the prompt under 200 words
-            - Make it visually striking and memorable
-            
-            Generate only the image prompt, no additional text:
+
+            STRICT REQUIREMENTS for the {cover_type} cover prompt:
+
+            For FRONT COVER:
+            - Start with: "Photobook Front Cover Page, full page artwork with no borders or background gaps."
+            - Theme: Extract main location/activity from descriptions
+            - Visual elements: Describe key scenes from the travel descriptions
+            - Title: Extract destination name or main theme for the title text
+            - Date: Only add date if mentioned in descriptions, format as "Month Year"
+            - Include: "Include elegant, stylish title text: '[TITLE]' at the top center in calligraphic white font."
+            - If date found: "Below the title, add the date: '[DATE]' in smaller elegant typography."
+            - End with: "Ultra-detailed, cinematic, realistic composition, professional photobook cover design, no watermark."
+
+            For BACK COVER:
+            - Start with: "Photobook Back Cover Page, full page artwork with no borders or background gaps."
+            - Theme: Same as front cover
+            - Visual elements: Complementary scenes (panoramic views, sunset scenes, etc.)
+            - Include: "Minimal distractions, professional photobook cover design."
+            - Include: "Leave subtle empty space at the bottom for barcode or notes."
+            - End with: "Ultra-detailed, cinematic, realistic composition, no watermark, no extra text."
+
+            IMPORTANT: Generate ONLY the prompt text exactly as specified above. Do not add any explanations or extra text.
             """
             
             response = self.gemini_client.generate_content(prompt_instruction)
             generated_prompt = response.text.strip()
             
-            # Add technical specifications for better results
-            final_prompt = f"{generated_prompt}, professional photobook cover design, high quality, detailed artwork, book cover layout with space for text"
-            
-            logger.info(f"Generated {cover_type} cover prompt: {final_prompt[:100]}...")
-            return final_prompt
+            logger.info(f"Generated {cover_type} cover prompt: {generated_prompt[:100]}...")
+            return generated_prompt
             
         except Exception as e:
             logger.error(f"Error generating cover prompt with Gemini: {str(e)}")
             # Fallback prompt
-            return f"A beautiful photobook {cover_type} cover with artistic design, travel theme, professional layout with text space"
+            return f"Photobook {cover_type.title()} Cover Page, full page artwork with no borders or background gaps. Theme: Travel memories. Ultra-detailed, cinematic, realistic composition, professional photobook cover design, no watermark."
     
     def generate_ai_cover(self, prompt: str, cover_type: str = "front") -> Optional[str]:
         """
-        Generate cover image using Runware.ai API.
+        Generate cover image using Pollinations.ai API.
         
         Args:
             prompt: Text prompt for image generation
@@ -361,81 +369,42 @@ class PhotobookService:
             URL of generated image or None if failed
         """
         try:
-            # Use more standard dimensions for AI generation
-            # Most AI models work better with common aspect ratios
-            ai_width = 512
-            ai_height = 768  # 2:3 aspect ratio, similar to book covers
+            # Use canvas dimensions for cover generation
+            width = self.collage_generator.canvas_width
+            height = self.collage_generator.canvas_height
             
-            # Prepare request data for Runware.ai
-            task_uuid = str(uuid.uuid4())  # Must be a valid UUIDv4
-            request_data = [
-                {
-                    "taskType": "authentication",
-                    "apiKey": self.runware_api_key
-                },
-                {
-                    "taskType": "imageInference",
-                    "taskUUID": task_uuid,
-                    "positivePrompt": prompt,
-                    "width": ai_width,
-                    "height": ai_height,
-                    "model": "civitai:102438@133677",
-                    "numberResults": 1
-                }
-            ]
+            # Pollinations.ai URL with query parameters
+            import urllib.parse
+            encoded_prompt = urllib.parse.quote(prompt)
+            pollinations_url = f"{self.pollinations_url}/{encoded_prompt}?width={width}&height={height}&model=flux&nologo=true&private=false&enhance=true"
             
-            # Make request to Runware.ai
-            logger.info(f"Making request to Runware.ai with prompt: {prompt[:100]}...")
-            # Avoid logging API key
-            safe_log_req = json.loads(json.dumps(request_data))
-            if safe_log_req and len(safe_log_req) > 0 and "apiKey" in safe_log_req[0]:
-                safe_log_req[0]["apiKey"] = "***REDACTED***"
-            logger.info(f"Request data: {json.dumps(safe_log_req, indent=2)}")
+            logger.info(f"Generating {cover_type} cover with Pollinations.ai...")
+            logger.info(f"URL: {pollinations_url}")
             
-            response = requests.post(
-                self.runware_url,
-                headers={'Content-Type': 'application/json'},
-                data=json.dumps(request_data),
-                timeout=200  # Longer timeout for image generation
-            )
-            
-            # Log the response status and content for debugging
-            logger.info(f"Runware.ai response status: {response.status_code}")
-            if response.status_code != 200:
-                logger.error(f"Runware.ai error response: {response.text}")
-            
+            # Download the generated image
+            response = requests.get(pollinations_url, timeout=120, stream=True)
             response.raise_for_status()
             
-            result = response.json()
-            logger.info(f"Runware.ai response: {result}")
+            # Convert to numpy array
+            image = Image.open(io.BytesIO(response.content))
+            if image.mode != 'RGB':
+                image = image.convert('RGB')
             
-            # Extract image URL from response - the response has a 'data' field containing the array
-            data_items = result.get("data", [])
-            if not data_items:
-                # Fallback: try to iterate directly over result if it's a list
-                data_items = result if isinstance(result, list) else []
+            cover_image = np.array(image)
             
-            for item in data_items:
-                if item.get("taskType") == "imageInference" and "imageURL" in item:
-                    generated_url = item["imageURL"]
-                    logger.info(f"Generated {cover_type} cover image: {generated_url}")
-                    
-                    # Download and resize to match canvas dimensions, then upload to ImgBB
-                    cover_image = self.download_and_convert_image(generated_url)
-                    if cover_image is not None:
-                        # Resize to match canvas dimensions
-                        resized_cover = self.resize_cover_to_canvas(cover_image)
-                        filename = f"photobook_{cover_type}_cover"
-                        imgbb_url = self.upload_to_imgbb(resized_cover, filename)
-                        return imgbb_url
-                    else:
-                        return generated_url  # Return original URL if conversion fails
+            # Upload to ImgBB for consistency
+            filename = f"photobook_{cover_type}_cover"
+            imgbb_url = self.upload_to_imgbb(cover_image, filename)
             
-            logger.error("No image URL found in Runware.ai response")
-            return None
-            
+            if imgbb_url:
+                logger.info(f"Generated {cover_type} cover uploaded to ImgBB: {imgbb_url}")
+                return imgbb_url
+            else:
+                logger.warning(f"Failed to upload {cover_type} cover to ImgBB, returning direct URL")
+                return pollinations_url
+                
         except Exception as e:
-            logger.error(f"Error generating AI cover: {str(e)}")
+            logger.error(f"Error generating AI cover with Pollinations.ai: {str(e)}")
             return None
     
     def download_and_convert_image(self, url: str) -> Optional[np.ndarray]:
@@ -487,6 +456,35 @@ class PhotobookService:
         except Exception as e:
             logger.error(f"Error resizing cover image: {str(e)}")
             return image_array  # Return original if resize fails
+    
+    def create_blank_page(self) -> Optional[str]:
+        """
+        Create a blank white page with same dimensions as canvas and upload to ImgBB.
+        
+        Returns:
+            URL of uploaded blank page or None if failed
+        """
+        try:
+            # Create a white canvas
+            width = self.collage_generator.canvas_width
+            height = self.collage_generator.canvas_height
+            
+            blank_image = np.full((height, width, 3), 255, dtype=np.uint8)  # White background
+            
+            # Upload to ImgBB
+            filename = "blank_page"
+            blank_url = self.upload_to_imgbb(blank_image, filename)
+            
+            if blank_url:
+                logger.info(f"Blank page created and uploaded: {blank_url}")
+                return blank_url
+            else:
+                logger.error("Failed to upload blank page")
+                return None
+                
+        except Exception as e:
+            logger.error(f"Error creating blank page: {str(e)}")
+            return None
     
     async def process_day(self, day_name: str, day_data: DayData) -> Dict:
         """
@@ -663,7 +661,7 @@ class PhotobookService:
                 # Collect stats
                 processing_stats[day_name] = day_result.get('processing_stats', {})
             
-            # Step 3: Add covers to the beginning and end
+            # Step 3: Add covers to the beginning and end, and handle odd image count
             if front_cover_url:
                 # Create a new OrderedDict with Front Cover first
                 ordered = OrderedDict()
@@ -672,6 +670,29 @@ class PhotobookService:
                     ordered[k] = v
                 day_results = ordered
                 logger.info(f"Front cover added: {front_cover_url}")
+
+            # Count total images (excluding covers)
+            total_images = sum(len(urls) for day_name, urls in day_results.items() 
+                             if day_name not in ["Front Cover", "Back Cover"])
+            
+            logger.info(f"Total images (excluding covers): {total_images}")
+            
+            # If total images is odd, add a blank page to the last day
+            if total_images % 2 == 1:
+                logger.info("Total images is odd, adding blank page...")
+                blank_page_url = self.create_blank_page()
+                
+                if blank_page_url:
+                    # Find the last day and add blank page to it
+                    last_day = None
+                    for day_name in reversed(list(day_results.keys())):
+                        if day_name not in ["Front Cover", "Back Cover"]:
+                            last_day = day_name
+                            break
+                    
+                    if last_day:
+                        day_results[last_day].append(blank_page_url)
+                        logger.info(f"Blank page added to {last_day}: {blank_page_url}")
 
             if back_cover_url:
                 # Append Back Cover as the last entry
