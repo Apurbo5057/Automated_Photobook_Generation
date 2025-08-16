@@ -12,6 +12,10 @@ import traceback
 import logging
 from dotenv import load_dotenv
 import os
+import json
+import google.generativeai as genai
+import uuid
+from collections import OrderedDict
 
 load_dotenv()
 
@@ -64,6 +68,22 @@ class PhotobookService:
         try:
             self.imgbb_api_key = os.getenv("IMGBB_API_KEY") or "ab0d5d0d0a2c3ae40977a208fb983801"
             self.imgbb_upload_url = "https://api.imgbb.com/1/upload"
+            
+            # Initialize Gemini AI
+            self.gemini_api_key = os.getenv("GEMINI_API_KEY")
+            self.gemini_model = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+            if self.gemini_api_key:
+                genai.configure(api_key=self.gemini_api_key)
+                self.gemini_client = genai.GenerativeModel(self.gemini_model)
+                logger.info("Gemini AI initialized successfully")
+            else:
+                logger.warning("GEMINI_API_KEY not found - AI cover generation will be disabled")
+                self.gemini_client = None
+            
+            # Runware.ai configuration
+            self.runware_api_key = "CU9xi1ZLJKK5SwScOKqZWie6soCKXviL"
+            self.runware_url = "https://api.runware.ai/v1"
+            
             logger.info("API configuration loaded")
             
             # Initialize services with error handling
@@ -277,6 +297,197 @@ class PhotobookService:
             logger.error(f"Error uploading to ImgBB: {str(e)}")
             return None
     
+    def generate_cover_prompt(self, descriptions: List[str], cover_type: str = "front") -> str:
+        """
+        Generate a prompt for AI cover generation using Gemini.
+        
+        Args:
+            descriptions: List of day descriptions from the photobook
+            cover_type: "front" or "back" cover
+            
+        Returns:
+            Generated prompt for the cover
+        """
+        if not self.gemini_client:
+            # Fallback prompt if Gemini is not available
+            combined_desc = " ".join(descriptions)
+            return f"A beautiful photobook {cover_type} cover inspired by travel and memories, featuring {combined_desc[:100]}..."
+        
+        try:
+            # Combine all descriptions
+            all_descriptions = "\n".join(descriptions)
+            
+            prompt_instruction = f"""
+            Based on the following photobook descriptions, generate a creative and visually appealing prompt for an AI image generator to create a {cover_type} cover for this photobook.
+            
+            Photobook descriptions:
+            {all_descriptions}
+            
+            Requirements for the {cover_type} cover prompt:
+            - Should reflect the main themes and locations mentioned
+            - Should be suitable for a photobook cover
+            - Should include text space for the title
+            - Should be artistic and professional looking
+            - Should capture the essence of the travel/experience described
+            - Keep the prompt under 200 words
+            - Make it visually striking and memorable
+            
+            Generate only the image prompt, no additional text:
+            """
+            
+            response = self.gemini_client.generate_content(prompt_instruction)
+            generated_prompt = response.text.strip()
+            
+            # Add technical specifications for better results
+            final_prompt = f"{generated_prompt}, professional photobook cover design, high quality, detailed artwork, book cover layout with space for text"
+            
+            logger.info(f"Generated {cover_type} cover prompt: {final_prompt[:100]}...")
+            return final_prompt
+            
+        except Exception as e:
+            logger.error(f"Error generating cover prompt with Gemini: {str(e)}")
+            # Fallback prompt
+            return f"A beautiful photobook {cover_type} cover with artistic design, travel theme, professional layout with text space"
+    
+    def generate_ai_cover(self, prompt: str, cover_type: str = "front") -> Optional[str]:
+        """
+        Generate cover image using Runware.ai API.
+        
+        Args:
+            prompt: Text prompt for image generation
+            cover_type: "front" or "back" cover
+            
+        Returns:
+            URL of generated image or None if failed
+        """
+        try:
+            # Use more standard dimensions for AI generation
+            # Most AI models work better with common aspect ratios
+            ai_width = 512
+            ai_height = 768  # 2:3 aspect ratio, similar to book covers
+            
+            # Prepare request data for Runware.ai
+            task_uuid = str(uuid.uuid4())  # Must be a valid UUIDv4
+            request_data = [
+                {
+                    "taskType": "authentication",
+                    "apiKey": self.runware_api_key
+                },
+                {
+                    "taskType": "imageInference",
+                    "taskUUID": task_uuid,
+                    "positivePrompt": prompt,
+                    "width": ai_width,
+                    "height": ai_height,
+                    "model": "civitai:102438@133677",
+                    "numberResults": 1
+                }
+            ]
+            
+            # Make request to Runware.ai
+            logger.info(f"Making request to Runware.ai with prompt: {prompt[:100]}...")
+            # Avoid logging API key
+            safe_log_req = json.loads(json.dumps(request_data))
+            if safe_log_req and len(safe_log_req) > 0 and "apiKey" in safe_log_req[0]:
+                safe_log_req[0]["apiKey"] = "***REDACTED***"
+            logger.info(f"Request data: {json.dumps(safe_log_req, indent=2)}")
+            
+            response = requests.post(
+                self.runware_url,
+                headers={'Content-Type': 'application/json'},
+                data=json.dumps(request_data),
+                timeout=200  # Longer timeout for image generation
+            )
+            
+            # Log the response status and content for debugging
+            logger.info(f"Runware.ai response status: {response.status_code}")
+            if response.status_code != 200:
+                logger.error(f"Runware.ai error response: {response.text}")
+            
+            response.raise_for_status()
+            
+            result = response.json()
+            logger.info(f"Runware.ai response: {result}")
+            
+            # Extract image URL from response - the response has a 'data' field containing the array
+            data_items = result.get("data", [])
+            if not data_items:
+                # Fallback: try to iterate directly over result if it's a list
+                data_items = result if isinstance(result, list) else []
+            
+            for item in data_items:
+                if item.get("taskType") == "imageInference" and "imageURL" in item:
+                    generated_url = item["imageURL"]
+                    logger.info(f"Generated {cover_type} cover image: {generated_url}")
+                    
+                    # Download and resize to match canvas dimensions, then upload to ImgBB
+                    cover_image = self.download_and_convert_image(generated_url)
+                    if cover_image is not None:
+                        # Resize to match canvas dimensions
+                        resized_cover = self.resize_cover_to_canvas(cover_image)
+                        filename = f"photobook_{cover_type}_cover"
+                        imgbb_url = self.upload_to_imgbb(resized_cover, filename)
+                        return imgbb_url
+                    else:
+                        return generated_url  # Return original URL if conversion fails
+            
+            logger.error("No image URL found in Runware.ai response")
+            return None
+            
+        except Exception as e:
+            logger.error(f"Error generating AI cover: {str(e)}")
+            return None
+    
+    def download_and_convert_image(self, url: str) -> Optional[np.ndarray]:
+        """
+        Download image from URL and convert to numpy array.
+        
+        Args:
+            url: Image URL to download
+            
+        Returns:
+            Image as numpy array or None if failed
+        """
+        try:
+            response = requests.get(url, timeout=30, stream=True)
+            response.raise_for_status()
+            
+            image = Image.open(io.BytesIO(response.content))
+            if image.mode != 'RGB':
+                image = image.convert('RGB')
+            
+            return np.array(image)
+            
+        except Exception as e:
+            logger.error(f"Failed to download and convert image from {url}: {str(e)}")
+            return None
+    
+    def resize_cover_to_canvas(self, image_array: np.ndarray) -> np.ndarray:
+        """
+        Resize cover image to match canvas dimensions.
+        
+        Args:
+            image_array: Original cover image as numpy array
+            
+        Returns:
+            Resized cover image matching canvas dimensions
+        """
+        try:
+            target_width = self.collage_generator.canvas_width
+            target_height = self.collage_generator.canvas_height
+            
+            # Convert to PIL for resizing
+            pil_image = Image.fromarray(image_array.astype(np.uint8))
+            
+            # Resize to target dimensions using high-quality resampling
+            resized_pil = pil_image.resize((target_width, target_height), Image.Resampling.LANCZOS)
+            
+            return np.array(resized_pil)
+            
+        except Exception as e:
+            logger.error(f"Error resizing cover image: {str(e)}")
+            return image_array  # Return original if resize fails
+    
     async def process_day(self, day_name: str, day_data: DayData) -> Dict:
         """
         Process a single day's data.
@@ -356,14 +567,18 @@ class PhotobookService:
                 
                 try:
                     if len(cluster_urls) == 1:
-                        # Single image - upload directly
-                        single_img = self.collage_generator.download_image(cluster_urls[0])
-                        if single_img is not None:
-                            filename = f"{day_name}_cluster_{cluster_idx}_single"
-                            single_url = self.upload_to_imgbb(single_img, filename)
-                            if single_url:
-                                collage_urls.append(single_url)
-                                logger.info(f"Single image uploaded: {single_url}")
+                        # Single image - create single image collage with background and border
+                        logger.info(f"Creating single image collage for cluster {cluster_name}")
+                        single_collage = self.collage_generator.create_single_image_collage(
+                            cluster_urls[0],
+                            bg_color=(248, 249, 250),
+                            border_color=(255, 255, 255)
+                        )
+                        filename = f"{day_name}_cluster_{cluster_idx}_single"
+                        single_url = self.upload_to_imgbb(single_collage, filename)
+                        if single_url:
+                            collage_urls.append(single_url)
+                            logger.info(f"Single image collage uploaded: {single_url}")
                     else:
                         # Multiple images - create collage
                         collage = self.collage_generator.create_collage(
@@ -411,8 +626,27 @@ class PhotobookService:
         logger.info(f"Processing photobook with {len(request_data.days)} days")
         
         try:
-            # Process each day
-            day_results = {}
+            # Step 1: Generate AI covers
+            logger.info("Generating AI covers...")
+            all_descriptions = [day_data.description for day_data in request_data.days.values()]
+            
+            # Generate front cover
+            front_cover_url = None
+            back_cover_url = None
+            
+            if self.gemini_client and all_descriptions:
+                logger.info("Generating front cover...")
+                front_prompt = self.generate_cover_prompt(all_descriptions, "front")
+                front_cover_url = self.generate_ai_cover(front_prompt, "front")
+                
+                logger.info("Generating back cover...")
+                back_prompt = self.generate_cover_prompt(all_descriptions, "back")
+                back_cover_url = self.generate_ai_cover(back_prompt, "back")
+            else:
+                logger.warning("Skipping AI cover generation - Gemini not available or no descriptions")
+            
+            # Step 2: Process each day
+            day_results: Dict[str, List[str]] = OrderedDict()
             processing_stats = {}
             
             for day_name, day_data in request_data.days.items():
@@ -429,9 +663,32 @@ class PhotobookService:
                 # Collect stats
                 processing_stats[day_name] = day_result.get('processing_stats', {})
             
+            # Step 3: Add covers to the beginning and end
+            if front_cover_url:
+                # Create a new OrderedDict with Front Cover first
+                ordered = OrderedDict()
+                ordered["Front Cover"] = [front_cover_url]
+                for k, v in day_results.items():
+                    ordered[k] = v
+                day_results = ordered
+                logger.info(f"Front cover added: {front_cover_url}")
+
+            if back_cover_url:
+                # Append Back Cover as the last entry
+                day_results["Back Cover"] = [back_cover_url]
+                logger.info(f"Back cover added: {back_cover_url}")
+            
+            # Add cover generation stats
+            processing_stats["covers"] = {
+                "front_cover_generated": front_cover_url is not None,
+                "back_cover_generated": back_cover_url is not None,
+                "front_cover_url": front_cover_url,
+                "back_cover_url": back_cover_url
+            }
+            
             return PhotobookResponse(
                 status="success",
-                message=f"Successfully processed {len(request_data.days)} days",
+                message=f"Successfully processed {len(request_data.days)} days with covers",
                 results=day_results,
                 processing_stats=processing_stats
             )

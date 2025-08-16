@@ -336,6 +336,65 @@ class TreemapCollageGenerator:
         
         return np.array(cropped, dtype=np.uint8)
     
+    def create_single_image_collage(self, image_url: str, 
+                                  bg_color: Tuple[int, int, int] = (255, 255, 255),
+                                  border_color: Tuple[int, int, int] = (255, 255, 255)) -> np.ndarray:
+        """
+        Create a collage for a single image, placing it in the center with background and border.
+        
+        Args:
+            image_url: URL of the single image
+            bg_color: Background color as RGB tuple
+            border_color: Border color as RGB tuple
+            
+        Returns:
+            Single image collage as numpy array
+        """
+        # Download the image
+        img_array = self.download_image(image_url)
+        if img_array is None:
+            # Return a blank canvas if image download fails
+            return np.full((self.canvas_height, self.canvas_width, 3), bg_color, dtype=np.uint8)
+        
+        # Create canvas with background
+        collage = np.full((self.canvas_height, self.canvas_width, 3), bg_color, dtype=np.uint8)
+        
+        # Calculate maximum size while maintaining aspect ratio and leaving margins
+        margin = max(self.spacing * 4, 40)  # Minimum margin
+        max_width = self.canvas_width - 2 * margin
+        max_height = self.canvas_height - 2 * margin
+        
+        h, w = img_array.shape[:2]
+        aspect_ratio = w / h
+        
+        # Calculate target dimensions
+        if max_width / max_height > aspect_ratio:
+            # Height is the limiting factor
+            target_height = max_height
+            target_width = int(target_height * aspect_ratio)
+        else:
+            # Width is the limiting factor
+            target_width = max_width
+            target_height = int(target_width / aspect_ratio)
+        
+        # Resize image
+        resized_img = self._resize_and_crop(img_array, target_width, target_height, crop_focus="center")
+        
+        # Add border if specified
+        if self.border_size > 0:
+            resized_img = self.add_border(resized_img, border_color, self.border_size)
+            target_width += 2 * self.border_size
+            target_height += 2 * self.border_size
+        
+        # Calculate position to center the image
+        x_offset = (self.canvas_width - target_width) // 2
+        y_offset = (self.canvas_height - target_height) // 2
+        
+        # Place image on canvas
+        collage[y_offset:y_offset + target_height, x_offset:x_offset + target_width] = resized_img
+        
+        return collage
+    
     def add_border(self, img_array: np.ndarray, border_color: Tuple[int, int, int], 
                    thickness: int) -> np.ndarray:
         """
