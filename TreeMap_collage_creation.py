@@ -337,7 +337,7 @@ class TreemapCollageGenerator:
         return np.array(cropped, dtype=np.uint8)
     
     def create_single_image_collage(self, image_url: str, 
-                                  bg_color: Tuple[int, int, int] = (255, 255, 255),
+                                  bg_color: Tuple[int, int, int] = (240, 236, 220),  # Deep creamy background
                                   border_color: Tuple[int, int, int] = (255, 255, 255)) -> np.ndarray:
         """
         Create a collage for a single image, placing it in the center with background and border.
@@ -426,7 +426,7 @@ class TreemapCollageGenerator:
     
     def create_collage(self, image_urls: List[str], 
                       size_strategy: str = "hierarchy",
-                      bg_color: Tuple[int, int, int] = (255, 255, 255),
+                      bg_color: Tuple[int, int, int] = (240, 236, 220),  # Deep creamy background
                       border_color: Tuple[int, int, int] = (255, 255, 255),
                       crop_focus: str = "saliency",
                       saliency_blend: float = 0.6,

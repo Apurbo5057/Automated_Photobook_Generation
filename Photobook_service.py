@@ -84,6 +84,10 @@ class PhotobookService:
             # Pollinations.ai configuration
             self.pollinations_url = "https://image.pollinations.ai/prompt"
             
+            # Default fallback cover URLs
+            self.default_front_cover_url = "https://i.ibb.co/1GMNW18z/Photobook-Front-Cover-Page-full-page-artwork-with-no-borders-or-background-gaps-Theme-Extract-the-ma.jpg"
+            self.default_back_cover_url = "https://i.ibb.co/24c5fpN/photobook-back-cover.jpg"
+            
             logger.info("API configuration loaded")
             
             # Initialize services with error handling
@@ -131,8 +135,29 @@ class PhotobookService:
         Returns:
             Description page as numpy array
         """
-        # Create a white canvas
-        img = Image.new('RGB', (canvas_width, canvas_height), color='white')
+        # Create canvas with higher resolution for sharper image
+        high_res_width = canvas_width * 2
+        high_res_height = canvas_height * 2
+        
+        # Create a visible gradient background with deeper creamy tones
+        img = Image.new('RGB', (high_res_width, high_res_height), color='white')
+        
+        # Create a more pronounced gradient using numpy for efficiency
+        gradient_array = np.zeros((high_res_height, high_res_width, 3), dtype=np.uint8)
+        
+        for y in range(high_res_height):
+            # More pronounced gradient from light cream to deeper vintage cream
+            ratio = y / high_res_height
+            # Start with light vintage cream and go to deeper vintage beige
+            r = int(252 - (35 * ratio))   # 252 to 217 (more noticeable change)
+            g = int(248 - (30 * ratio))   # 248 to 218 (warm beige gradient)
+            b = int(235 - (40 * ratio))   # 235 to 195 (more depth and warmth)
+            
+            gradient_array[y, :] = [r, g, b]
+        
+        # Convert numpy array back to PIL Image
+        img = Image.fromarray(gradient_array, 'RGB')
+        
         draw = ImageDraw.Draw(img)
         
         # Try to use a nice font, fallback to default if not available
@@ -141,7 +166,7 @@ class PhotobookService:
         
         # Try to load custom fonts with multiple fallback options
         font_paths = [
-            "EagleHorizonP.ttf",
+            # "./kugile/Kugile_Demo.ttf",
             "/app/EagleHorizonP.ttf",
             "./EagleHorizonP.ttf"
         ]
@@ -149,14 +174,15 @@ class PhotobookService:
         for font_path in font_paths:
             try:
                 if os.path.exists(font_path):
-                    title_font = ImageFont.truetype(font_path, 48)
+                    title_font = ImageFont.truetype(font_path, 120)  # Increased font size for better visibility
+                    logger.info(f"Loaded title font from {font_path} with size 120")
                     break
             except Exception as e:
                 logger.warning(f"Could not load title font from {font_path}: {e}")
                 continue
         
         font_paths = [
-            "RusticRoadway.otf", 
+            # "./bidena-trial/Bidentrial.otf", 
             "/app/RusticRoadway.otf",
             "./RusticRoadway.otf"
         ]
@@ -164,7 +190,8 @@ class PhotobookService:
         for font_path in font_paths:
             try:
                 if os.path.exists(font_path):
-                    text_font = ImageFont.truetype(font_path, 24)
+                    text_font = ImageFont.truetype(font_path, 90)  # Increased font size further for better readability
+                    logger.info(f"Loaded text font from {font_path} with size 120")
                     break
             except Exception as e:
                 logger.warning(f"Could not load text font from {font_path}: {e}")
@@ -173,6 +200,7 @@ class PhotobookService:
         # Use default font if custom fonts couldn't be loaded
         if title_font is None:
             try:
+                # Try to create larger default font
                 title_font = ImageFont.load_default()
                 logger.info("Using default font for title")
             except:
@@ -180,36 +208,39 @@ class PhotobookService:
                 
         if text_font is None:
             try:
+                # Try to create larger default font
                 text_font = ImageFont.load_default()
                 logger.info("Using default font for text")
             except:
                 text_font = ImageFont.load_default()
         
-        # Colors
-        title_color = (51, 51, 51)  # Dark gray
-        text_color = (85, 85, 85)   # Medium gray
-        accent_color = (178, 190, 181)  # Sage green
+        # Colors - vintage and deeper tones
+        title_color = (25, 20, 15)      # Deep dark brown for vintage feel
+        text_color = (45, 35, 25)       # Warm dark brown for better vintage readability  
+        accent_color = (85, 70, 55)     # Vintage brown accent
         
-        # Draw title
+        # Draw title (adjusted coordinates for high-res)
         title = day_name.title()
         title_bbox = draw.textbbox((0, 0), title, font=title_font)
         title_width = title_bbox[2] - title_bbox[0]
-        title_x = (canvas_width - title_width) // 2
-        title_y = 100
+        title_x = (high_res_width - title_width) // 2
+        title_y = 200  # Doubled for high-res
         
         draw.text((title_x, title_y), title, fill=title_color, font=title_font)
         
-        # Draw decorative line under title
-        line_y = title_y + title_bbox[3] - title_bbox[1] + 20
-        line_margin = 200
-        draw.rectangle([line_margin, line_y, canvas_width - line_margin, line_y + 3], 
+        # Draw decorative line under title (perfectly centered and proportional to title width)
+        line_y = title_y + title_bbox[3] - title_bbox[1] + 40
+        line_width = int(title_width * 1.2)  # Make line 20% wider than title
+        line_start_x = (high_res_width - line_width) // 2  # Center the line same as title
+        line_end_x = line_start_x + line_width
+        draw.rectangle([line_start_x, line_y, line_end_x, line_y + 6], 
                       fill=accent_color)
         
-        # Wrap and draw description text
+        # Wrap and draw description text (adjusted for high-res with better spacing and centering)
         words = description.split()
         lines = []
         current_line = []
-        max_width = canvas_width - 120  # Margins
+        max_width = high_res_width - 600  # Increased margins (300px on each side when scaled down)
         
         for word in words:
             test_line = ' '.join(current_line + [word])
@@ -228,26 +259,45 @@ class PhotobookService:
         if current_line:
             lines.append(' '.join(current_line))
         
-        # Draw description text
-        text_y = line_y + 80
-        line_height = 35
+        # Calculate total text block height for vertical centering
+        line_height = 150      # Increased line height for more spacing between lines
+        total_text_height = len(lines) * line_height
         
+        # Calculate available space between title and date
+        title_bottom = line_y + 100  # Space after decorative line
+        date_top = high_res_height - 300  # Space before date
+        available_height = date_top - title_bottom
+        
+        # Center the text block vertically in the available space
+        text_start_y = title_bottom + (available_height - total_text_height) // 2
+        text_y = text_start_y
+        
+        # Draw description text (centered horizontally and vertically)
         for line in lines:
-            if text_y + line_height > canvas_height - 100:  # Stop if too close to bottom
+            if text_y + line_height > date_top:  # Stop if would overlap with date
                 break
-            draw.text((60, text_y), line, fill=text_color, font=text_font)
+            
+            # Center each line of text horizontally
+            line_bbox = draw.textbbox((0, 0), line, font=text_font)
+            line_width = line_bbox[2] - line_bbox[0]
+            line_x = (high_res_width - line_width) // 2
+            
+            draw.text((line_x, text_y), line, fill=text_color, font=text_font)
             text_y += line_height
         
-        # Add date at the bottom
+        # Add date at the bottom (adjusted for high-res)
         date_str = datetime.now().strftime("%B %d, %Y")
         date_bbox = draw.textbbox((0, 0), date_str, font=text_font)
         date_width = date_bbox[2] - date_bbox[0]
-        date_x = (canvas_width - date_width) // 2
-        date_y = canvas_height - 80
+        date_x = (high_res_width - date_width) // 2
+        date_y = high_res_height - 160  # Doubled margin
         
         draw.text((date_x, date_y), date_str, fill=accent_color, font=text_font)
         
-        return np.array(img)
+        # Resize back to original size for sharp output
+        img_resized = img.resize((canvas_width, canvas_height), Image.LANCZOS)
+        
+        return np.array(img_resized)
     
     def upload_to_imgbb(self, image_array: np.ndarray, filename: str = None) -> Optional[str]:
         """
@@ -333,7 +383,7 @@ class PhotobookService:
             - Date: Only add date if mentioned in descriptions, format as "Month Year"
             - Include: "Include elegant, stylish title text: '[TITLE]' at the top center in calligraphic white font."
             - If date found: "Below the title, add the date: '[DATE]' in smaller elegant typography."
-            - End with: "Ultra-detailed, cinematic, realistic composition, professional photobook cover design, no watermark."
+            - End with: "Ultra-detailed, cinematic, realistic composition, professional photobook cover design, no watermark no extra text no barcode below the front cover page."
 
             For BACK COVER:
             - Start with: "Photobook Back Cover Page, full page artwork with no borders or background gaps."
@@ -341,7 +391,7 @@ class PhotobookService:
             - Visual elements: Complementary scenes (panoramic views, sunset scenes, etc.)
             - Include: "Minimal distractions, professional photobook cover design."
             - Include: "Leave subtle empty space at the bottom for barcode or notes."
-            - End with: "Ultra-detailed, cinematic, realistic composition, no watermark, no extra text."
+            - End with: "Ultra-detailed, cinematic, realistic composition, no watermark"
 
             IMPORTANT: Generate ONLY the prompt text exactly as specified above. Do not add any explanations or extra text.
             """
@@ -359,14 +409,14 @@ class PhotobookService:
     
     def generate_ai_cover(self, prompt: str, cover_type: str = "front") -> Optional[str]:
         """
-        Generate cover image using Pollinations.ai API.
+        Generate cover image using Pollinations.ai API with fallback to default covers.
         
         Args:
             prompt: Text prompt for image generation
             cover_type: "front" or "back" cover
             
         Returns:
-            URL of generated image or None if failed
+            URL of generated image or fallback default cover URL
         """
         try:
             # Use canvas dimensions for cover generation
@@ -405,7 +455,15 @@ class PhotobookService:
                 
         except Exception as e:
             logger.error(f"Error generating AI cover with Pollinations.ai: {str(e)}")
-            return None
+            logger.info(f"Using fallback default {cover_type} cover...")
+            
+            # Return appropriate default cover based on type
+            if cover_type.lower() == "front":
+                logger.info(f"Using default front cover: {self.default_front_cover_url}")
+                return self.default_front_cover_url
+            else:
+                logger.info(f"Using default back cover: {self.default_back_cover_url}")
+                return self.default_back_cover_url
     
     def download_and_convert_image(self, url: str) -> Optional[np.ndarray]:
         """
@@ -469,7 +527,7 @@ class PhotobookService:
             width = self.collage_generator.canvas_width
             height = self.collage_generator.canvas_height
             
-            blank_image = np.full((height, width, 3), 255, dtype=np.uint8)  # White background
+            blank_image = np.full((height, width, 3), (240, 236, 220), dtype=np.uint8)  # Deep creamy background
             
             # Upload to ImgBB
             filename = "blank_page"
@@ -569,7 +627,7 @@ class PhotobookService:
                         logger.info(f"Creating single image collage for cluster {cluster_name}")
                         single_collage = self.collage_generator.create_single_image_collage(
                             cluster_urls[0],
-                            bg_color=(248, 249, 250),
+                            bg_color=(240, 236, 220),  # Deep creamy background to match description pages
                             border_color=(255, 255, 255)
                         )
                         filename = f"{day_name}_cluster_{cluster_idx}_single"
@@ -582,7 +640,7 @@ class PhotobookService:
                         collage = self.collage_generator.create_collage(
                             image_urls=cluster_urls,
                             size_strategy="balanced",
-                            bg_color=(248, 249, 250),
+                            bg_color=(240, 236, 220),  # Deep creamy background to match description pages
                             border_color=(255, 255, 255),
                             crop_focus="saliency",
                             saliency_blend=0.6
@@ -642,6 +700,18 @@ class PhotobookService:
                 back_cover_url = self.generate_ai_cover(back_prompt, "back")
             else:
                 logger.warning("Skipping AI cover generation - Gemini not available or no descriptions")
+                logger.info("Using default covers...")
+                front_cover_url = self.default_front_cover_url
+                back_cover_url = self.default_back_cover_url
+            
+            # Ensure we always have cover URLs (fallback safety)
+            if not front_cover_url:
+                logger.warning("Front cover generation failed, using default front cover")
+                front_cover_url = self.default_front_cover_url
+                
+            if not back_cover_url:
+                logger.warning("Back cover generation failed, using default back cover")
+                back_cover_url = self.default_back_cover_url
             
             # Step 2: Process each day
             day_results: Dict[str, List[str]] = OrderedDict()
@@ -684,15 +754,20 @@ class PhotobookService:
                 
                 if blank_page_url:
                     # Find the last day and add blank page to it
-                    last_day = None
-                    for day_name in reversed(list(day_results.keys())):
-                        if day_name not in ["Front Cover", "Back Cover"]:
-                            last_day = day_name
-                            break
+                    # Get all day names excluding covers, in order
+                    regular_days = [day_name for day_name in day_results.keys() 
+                                  if day_name not in ["Front Cover", "Back Cover"]]
                     
-                    if last_day:
+                    if regular_days:
+                        last_day = regular_days[-1]  # Get the last day from the list
+                        logger.info(f"Regular days found: {regular_days}")
+                        logger.info(f"Last day identified: {last_day}")
+                        
                         day_results[last_day].append(blank_page_url)
                         logger.info(f"Blank page added to {last_day}: {blank_page_url}")
+                        logger.info(f"Total images in {last_day} after adding blank: {len(day_results[last_day])}")
+                    else:
+                        logger.warning("No regular days found to add blank page to")
 
             if back_cover_url:
                 # Append Back Cover as the last entry
