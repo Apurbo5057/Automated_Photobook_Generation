@@ -60,6 +60,16 @@ class PhotobookResponse(BaseModel):
     results: Optional[Dict[str, List[str]]] = None
     processing_stats: Optional[Dict] = None
 
+class PhotobookConfig(BaseModel):
+    enable_blur_detection: bool = Field(False, description="Enable blur detection and removal")
+    enable_similarity_removal: bool = Field(False, description="Enable similar image removal")
+    enable_saliency_crop: bool = Field(False, description="Enable saliency-based cropping")
+
+class ConfigResponse(BaseModel):
+    status: str
+    message: str
+    current_config: PhotobookConfig
+
 class PhotobookService:
     """Main service class for processing photobook requests"""
     
@@ -88,6 +98,9 @@ class PhotobookService:
             self.default_front_cover_url = "https://i.ibb.co/1GMNW18z/Photobook-Front-Cover-Page-full-page-artwork-with-no-borders-or-background-gaps-Theme-Extract-the-ma.jpg"
             self.default_back_cover_url = "https://i.ibb.co/24c5fpN/photobook-back-cover.jpg"
             
+            # Default configuration
+            self.config = PhotobookConfig()
+            
             logger.info("API configuration loaded")
             
             # Initialize services with error handling
@@ -110,7 +123,8 @@ class PhotobookService:
                 canvas_width=1200,
                 canvas_height=1600,
                 spacing=4,
-                border_size=2
+                border_size=2,
+                enable_saliency_crop=self.config.enable_saliency_crop
             )
             logger.info("TreemapCollageGenerator initialized successfully")
             
@@ -579,21 +593,31 @@ class PhotobookService:
             else:
                 logger.warning(f"Failed to upload description page for {day_name}")
             
-            # Step 2: Filter images (remove blurry and similar images)
+            # Step 2: Filter images (remove blurry and similar images) - based on configuration
             if not day_data.image_urls:
                 logger.info(f"No images to process for {day_name}")
                 return results
             
-            logger.info(f"Filtering images for {day_name}")
-            filter_results = self.filter_service.filter_images(
-                day_data.image_urls, 
-                keep_best_quality=True
-            )
-            
-            filtered_urls = filter_results['filtered_urls']
-            results['processing_stats']['filtering'] = filter_results['statistics']
-            
-            logger.info(f"Filtered {len(day_data.image_urls)} -> {len(filtered_urls)} images")
+            # Apply filtering based on configuration
+            if self.config.enable_blur_detection or self.config.enable_similarity_removal:
+                logger.info(f"Filtering images for {day_name} (blur: {self.config.enable_blur_detection}, similarity: {self.config.enable_similarity_removal})")
+                filter_results = self.filter_service.filter_images(
+                    day_data.image_urls, 
+                    keep_best_quality=True
+                )
+                filtered_urls = filter_results['filtered_urls']
+                results['processing_stats']['filtering'] = filter_results['statistics']
+                logger.info(f"Filtered {len(day_data.image_urls)} -> {len(filtered_urls)} images")
+            else:
+                logger.info(f"Skipping filtering for {day_name} (disabled in configuration)")
+                filtered_urls = day_data.image_urls
+                results['processing_stats']['filtering'] = {
+                    'original_count': len(day_data.image_urls),
+                    'filtered_count': len(day_data.image_urls),
+                    'removed_count': 0,
+                    'blur_removed': 0,
+                    'similarity_removed': 0
+                }
             
             if not filtered_urls:
                 logger.info(f"No images remaining after filtering for {day_name}")
@@ -623,10 +647,11 @@ class PhotobookService:
                 
                 try:
                     if len(cluster_urls) == 1:
-                        # Single image - create single image collage with background and border
+                        # Single image - create collage with just one image
                         logger.info(f"Creating single image collage for cluster {cluster_name}")
-                        single_collage = self.collage_generator.create_single_image_collage(
-                            cluster_urls[0],
+                        single_collage = self.collage_generator.create_collage(
+                            image_urls=cluster_urls,
+                            size_strategy="balanced",
                             bg_color=(240, 236, 220),  # Deep creamy background to match description pages
                             border_color=(255, 255, 255)
                         )
@@ -642,8 +667,8 @@ class PhotobookService:
                             size_strategy="balanced",
                             bg_color=(240, 236, 220),  # Deep creamy background to match description pages
                             border_color=(255, 255, 255),
-                            crop_focus="saliency",
-                            saliency_blend=0.6
+                            saliency_method='spectral',
+                            saliency_padding=0.1
                         )
                         
                         # Upload collage
@@ -914,6 +939,58 @@ async def process_single_day(day_name: str, day_data: DayData):
     except Exception as e:
         logger.error(f"Error processing day {day_name}: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error processing day: {str(e)}")
+
+@app.get("/config", response_model=ConfigResponse)
+async def get_config():
+    """
+    Get current photobook processing configuration.
+    """
+    try:
+        service = get_photobook_service()
+        return ConfigResponse(
+            status="success",
+            message="Current configuration retrieved",
+            current_config=service.config
+        )
+    except Exception as e:
+        logger.error(f"Error getting configuration: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error getting configuration: {str(e)}")
+
+@app.post("/config", response_model=ConfigResponse)
+async def update_config(config: PhotobookConfig):
+    """
+    Update photobook processing configuration.
+    
+    Features that can be enabled/disabled:
+    - enable_blur_detection: Remove blurry images
+    - enable_similarity_removal: Remove similar/duplicate images  
+    - enable_saliency_crop: Use saliency-based cropping in collages
+    """
+    try:
+        service = get_photobook_service()
+        
+        # Update configuration
+        service.config = config
+        
+        # Reinitialize collage generator with new saliency setting
+        logger.info("Reinitializing TreemapCollageGenerator with new configuration...")
+        service.collage_generator = TreemapCollageGenerator(
+            canvas_width=1200,
+            canvas_height=1600,
+            spacing=4,
+            border_size=2,
+            enable_saliency_crop=config.enable_saliency_crop
+        )
+        logger.info("TreemapCollageGenerator reinitialized successfully")
+        
+        return ConfigResponse(
+            status="success",
+            message="Configuration updated successfully",
+            current_config=service.config
+        )
+    except Exception as e:
+        logger.error(f"Error updating configuration: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error updating configuration: {str(e)}")
 
 if __name__ == "__main__":
     import uvicorn

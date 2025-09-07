@@ -3,8 +3,11 @@ import math
 import requests
 import numpy as np
 from PIL import Image
+from skimage import transform  # Add this import
 from typing import List, Tuple, Optional
 from dataclasses import dataclass
+
+from saliency_image_crop import SaliencyCropper
 
 
 @dataclass
@@ -39,7 +42,7 @@ class TreemapCollageGenerator:
     """
     
     def __init__(self, canvas_width: int, canvas_height: int, 
-                 spacing: int = 3, border_size: int = 2):
+                 spacing: int = 3, border_size: int = 2,enable_saliency_crop: bool = True):
         """
         Initialize the treemap collage generator.
         
@@ -54,62 +57,41 @@ class TreemapCollageGenerator:
         self.spacing = spacing
         self.border_size = border_size
         self.rectangles: List[Rectangle] = []
-    
+        self.enable_saliency_crop = enable_saliency_crop
+        if self.enable_saliency_crop:
+            self.saliency_cropper = SaliencyCropper()
+        
     def download_image(self, url: str, timeout: int = 30) -> Optional[np.ndarray]:
         """
-        Download and load image from URL.
-        
-        Args:
-            url: Image URL to download
-            timeout: Request timeout in seconds
-            
-        Returns:
-            Image as numpy array or None if failed
+        Download and optionally crop image from URL using saliency detection.
         """
         try:
-            response = requests.get(url, timeout=timeout, stream=True)
-            response.raise_for_status()
-            
-            # Load image from response content
-            image = Image.open(io.BytesIO(response.content))
-            
-            # Convert to RGB if necessary
-            if image.mode != 'RGB':
-                image = image.convert('RGB')
-            
-            return np.array(image)
-            
+            if self.enable_saliency_crop:
+                # Use saliency cropper to download and crop in one step
+                cropped_array = self.saliency_cropper.crop_image_from_url(
+                    url=url,
+                    method='spectral',  # or 'fine_grained'
+                    padding_ratio=0.1,
+                    min_area_ratio=0.01,
+                    crop_mode='auto',    # or other modes
+                    timeout=timeout
+                )
+                return cropped_array
+            else:
+                # Original download behavior (no cropping)
+                response = requests.get(url, timeout=timeout, stream=True)
+                response.raise_for_status()
+                
+                image = Image.open(io.BytesIO(response.content))
+                if image.mode != 'RGB':
+                    image = image.convert('RGB')
+                
+                return np.array(image)
+                
         except Exception as e:
-            print(f"Failed to download image from {url}: {str(e)}")
+            print(f"Failed to download/crop image from {url}: {str(e)}")
             return None
-    
-    def get_image_aspect_ratios(self, image_urls: List[str]) -> List[float]:
-        """
-        Get aspect ratios of images from URLs.
         
-        Args:
-            image_urls: List of image URLs
-            
-        Returns:
-            List of aspect ratios (width/height)
-        """
-        aspect_ratios = []
-        
-        for url in image_urls:
-            try:
-                # Download image to get dimensions
-                img_array = self.download_image(url)
-                if img_array is not None:
-                    h, w = img_array.shape[:2]
-                    aspect_ratios.append(w / h)
-                else:
-                    aspect_ratios.append(1.0)  # Default square aspect ratio
-            except Exception as e:
-                print(f"Error getting aspect ratio for {url}: {str(e)}")
-                aspect_ratios.append(1.0)  # Default fallback
-        
-        return aspect_ratios
-    
     def _treemap_split(self, weights: List[float], x: int, y: int, w: int, h: int, 
                       horizontal_first: Optional[bool] = None) -> List[Tuple[int, int, int, int]]:
         """
@@ -245,155 +227,29 @@ class TreemapCollageGenerator:
         
         return True
     
-    def _saliency_center(self, img_rgb: np.ndarray) -> Tuple[float, float]:
+    def _resize_stretch(self, img_rgb: np.ndarray, target_w: int, target_h: int) -> np.ndarray:
         """
-        Calculate approximate saliency center using gradient magnitude.
-        This helps determine the most interesting part of the image for cropping.
-        
-        Args:
-            img_rgb: RGB image as numpy array
-            
-        Returns:
-            (center_x, center_y) coordinates of saliency center
-        """
-        # Convert to grayscale
-        gray = (0.299 * img_rgb[:, :, 0] + 0.587 * img_rgb[:, :, 1] + 0.114 * img_rgb[:, :, 2]).astype(np.float32)
-        
-        # Calculate gradient magnitude
-        grad_y, grad_x = np.gradient(gray)
-        magnitude = np.sqrt(grad_x * grad_x + grad_y * grad_y) + 1e-6
-        
-        # Calculate weighted centroid
-        total_mag = float(magnitude.sum())
-        h, w = gray.shape
-        
-        if total_mag <= 0:
-            return w / 2.0, h / 2.0  # Return center if no gradients
-        
-        x_coords = np.arange(w, dtype=np.float32)
-        y_coords = np.arange(h, dtype=np.float32)
-        
-        center_x = float((magnitude.sum(axis=0) * x_coords).sum() / total_mag)
-        center_y = float((magnitude.sum(axis=1) * y_coords).sum() / total_mag)
-        
-        return center_x, center_y
-    
-    def _resize_and_crop(self, img_rgb: np.ndarray, target_w: int, target_h: int, 
-                        crop_focus: str = "saliency", saliency_blend: float = 0.5, 
-                        edge_avoid: float = 0.12) -> np.ndarray:
-        """
-        Resize image with cover fit and intelligent cropping.
+        Resize image with stretch/squash (same as designer layout).
+        Uses scikit-image transform.resize to stretch image to exact dimensions.
         
         Args:
             img_rgb: Source image as RGB numpy array
             target_w: Target width
             target_h: Target height
-            crop_focus: Cropping strategy ("saliency" or "center")
-            saliency_blend: How much to blend saliency with center (0.0 to 1.0)
-            edge_avoid: Fraction of dimension considered too close to edge
             
         Returns:
-            Resized and cropped image
+            Stretched/squashed image to exact target dimensions
         """
         if target_w <= 0 or target_h <= 0:
             return np.zeros((max(1, target_h), max(1, target_w), 3), dtype=np.uint8)
         
-        h, w = img_rgb.shape[:2]
-        if h == 0 or w == 0:
-            return np.zeros((target_h, target_w, 3), dtype=np.uint8)
+        # Use transform.resize with same parameters as designer layout
+        img = transform.resize(img_rgb, (target_h, target_w), 
+                              preserve_range=True, 
+                              anti_aliasing=True, 
+                              order=3).astype(np.uint8)
         
-        # Calculate scale to cover target dimensions
-        scale = max(target_w / w, target_h / h)
-        new_w = max(1, int(math.ceil(w * scale)))
-        new_h = max(1, int(math.ceil(h * scale)))
-        
-        # Resize image
-        pil_img = Image.fromarray(img_rgb)
-        pil_img = pil_img.resize((new_w, new_h), Image.Resampling.LANCZOS)
-        
-        # Determine crop center
-        center_x = new_w / 2.0
-        center_y = new_h / 2.0
-        
-        if crop_focus == "saliency":
-            # Calculate saliency-based center
-            saliency_x, saliency_y = self._saliency_center(np.array(pil_img))
-            
-            # If saliency center is too close to edges, blend with image center
-            min_dim = float(min(new_w, new_h))
-            is_too_close_to_edge = (min(saliency_x, new_w - saliency_x, saliency_y, new_h - saliency_y) < edge_avoid * min_dim)
-            
-            blend_factor = saliency_blend * (0.5 if is_too_close_to_edge else 1.0)
-            center_x = (1 - blend_factor) * center_x + blend_factor * saliency_x
-            center_y = (1 - blend_factor) * center_y + blend_factor * saliency_y
-        
-        # Calculate crop bounds
-        left = int(max(0, min(center_x - target_w / 2.0, new_w - target_w)))
-        top = int(max(0, min(center_y - target_h / 2.0, new_h - target_h)))
-        
-        # Perform crop
-        cropped = pil_img.crop((left, top, left + target_w, top + target_h))
-        
-        return np.array(cropped, dtype=np.uint8)
-    
-    def create_single_image_collage(self, image_url: str, 
-                                  bg_color: Tuple[int, int, int] = (240, 236, 220),  # Deep creamy background
-                                  border_color: Tuple[int, int, int] = (255, 255, 255)) -> np.ndarray:
-        """
-        Create a collage for a single image, placing it in the center with background and border.
-        
-        Args:
-            image_url: URL of the single image
-            bg_color: Background color as RGB tuple
-            border_color: Border color as RGB tuple
-            
-        Returns:
-            Single image collage as numpy array
-        """
-        # Download the image
-        img_array = self.download_image(image_url)
-        if img_array is None:
-            # Return a blank canvas if image download fails
-            return np.full((self.canvas_height, self.canvas_width, 3), bg_color, dtype=np.uint8)
-        
-        # Create canvas with background
-        collage = np.full((self.canvas_height, self.canvas_width, 3), bg_color, dtype=np.uint8)
-        
-        # Calculate maximum size while maintaining aspect ratio and leaving margins
-        margin = max(self.spacing * 4, 40)  # Minimum margin
-        max_width = self.canvas_width - 2 * margin
-        max_height = self.canvas_height - 2 * margin
-        
-        h, w = img_array.shape[:2]
-        aspect_ratio = w / h
-        
-        # Calculate target dimensions
-        if max_width / max_height > aspect_ratio:
-            # Height is the limiting factor
-            target_height = max_height
-            target_width = int(target_height * aspect_ratio)
-        else:
-            # Width is the limiting factor
-            target_width = max_width
-            target_height = int(target_width / aspect_ratio)
-        
-        # Resize image
-        resized_img = self._resize_and_crop(img_array, target_width, target_height, crop_focus="center")
-        
-        # Add border if specified
-        if self.border_size > 0:
-            resized_img = self.add_border(resized_img, border_color, self.border_size)
-            target_width += 2 * self.border_size
-            target_height += 2 * self.border_size
-        
-        # Calculate position to center the image
-        x_offset = (self.canvas_width - target_width) // 2
-        y_offset = (self.canvas_height - target_height) // 2
-        
-        # Place image on canvas
-        collage[y_offset:y_offset + target_height, x_offset:x_offset + target_width] = resized_img
-        
-        return collage
+        return img
     
     def add_border(self, img_array: np.ndarray, border_color: Tuple[int, int, int], 
                    thickness: int) -> np.ndarray:
@@ -425,24 +281,20 @@ class TreemapCollageGenerator:
         return np.array(border_img)
     
     def create_collage(self, image_urls: List[str], 
-                      size_strategy: str = "hierarchy",
-                      bg_color: Tuple[int, int, int] = (240, 236, 220),  # Deep creamy background
-                      border_color: Tuple[int, int, int] = (255, 255, 255),
-                      crop_focus: str = "saliency",
-                      saliency_blend: float = 0.6,
-                      edge_avoid: float = 0.12,
-                      treemap_boost: float = 1.25) -> np.ndarray:
+                    size_strategy: str = "hierarchy",
+                    bg_color: Tuple[int, int, int] = (240, 236, 220),
+                    border_color: Tuple[int, int, int] = (255, 255, 255),
+                    treemap_boost: float = 1.25,
+                    saliency_method: str = 'spectral',
+                    saliency_padding: float = 0.1) -> np.ndarray:
         """
-        Create a treemap collage from list of image URLs.
+        Create a treemap collage from list of image URLs using stretch resize.
         
         Args:
             image_urls: List of image URLs to include in collage
             size_strategy: Layout strategy ("hierarchy", "balanced", "equal")
             bg_color: Background color as RGB tuple
             border_color: Border color as RGB tuple  
-            crop_focus: Cropping strategy ("saliency" or "center")
-            saliency_blend: Blend factor for saliency-based cropping (0.0 to 1.0)
-            edge_avoid: Edge avoidance factor for cropping (0.0 to 1.0)
             treemap_boost: Boost factor for smallest tiles
             
         Returns:
@@ -456,7 +308,7 @@ class TreemapCollageGenerator:
             raise ValueError("No image URLs provided")
         
         num_images = len(image_urls)
-        print(f"Creating treemap collage with {num_images} images...")
+        print(f"Creating treemap collage with {num_images} images (stretch resize)...")
         
         # Generate treemap layout
         success = self.generate_treemap_layout(num_images, size_strategy, treemap_boost)
@@ -487,13 +339,8 @@ class TreemapCollageGenerator:
                 target_w = max(1, rect.width - 2 * self.border_size)
                 target_h = max(1, rect.height - 2 * self.border_size)
                 
-                # Resize and crop image to fit rectangle
-                fitted_img = self._resize_and_crop(
-                    img_array, target_w, target_h, 
-                    crop_focus=crop_focus, 
-                    saliency_blend=saliency_blend, 
-                    edge_avoid=edge_avoid
-                )
+                # Resize with stretch (like designer layout)
+                fitted_img = self._resize_stretch(img_array, target_w, target_h)
                 
                 # Add border
                 img_with_border = self.add_border(fitted_img, border_color, self.border_size)
@@ -540,11 +387,7 @@ def test_treemap_collage():
     test_urls = [
         "https://i.ibb.co/x8LTGWnY/andy-holmes-D6-Tq-Ia-t-WRY-unsplash.jpg",
         "https://i.ibb.co/xSfnm3pD/edgar-n-KC772-R-qog-unsplash.jpg",
-        # "https://i.ibb.co/Mkts0K1s/fernando-alvarez-rodriguez-M7-Gdd-Pq-Jowg-unsplash.jpg",
-        # "https://i.ibb.co/wFzHfbg9/francesca-saraco-d-S27-XGg-Ry-Q-unsplash.jpg",
-        # "https://i.ibb.co/sJdcz9z7/hans-jurgen-mager-Fbdr6g-XJBVY-unsplash.jpg",
-        # "https://i.ibb.co/6RSTcZ0s/jack-anstey-XVoy-X7l9oc-Y-unsplash.jpg",
-        # "https://i.ibb.co/2YPpnQjg/jonathan-gallegos-v-A2q0-Nro-U-unsplash.jpg",
+        # Add more URLs as needed
     ]
     
     # Create generator
@@ -556,22 +399,20 @@ def test_treemap_collage():
     )
     
     try:
-        # Generate collage
+        # Generate collage with stretch resize
         collage = generator.create_collage(
             image_urls=test_urls,
             size_strategy="hierarchy",
             bg_color=(178,190,181),
-            border_color=(178,190,181),
-            crop_focus="saliency",
-            saliency_blend=0.6
+            border_color=(178,190,181)
         )
         
         # Save result
-        generator.save_collage(collage, "test_treemap_collage.jpg")
-        print("✅ Test completed successfully!")
+        generator.save_collage(collage, "test_treemap_stretch_collage.jpg")
+        print("Test completed successfully!")
         
     except Exception as e:
-        print(f"❌ Test failed: {str(e)}")
+        print(f"Test failed: {str(e)}")
 
 
 if __name__ == "__main__":
