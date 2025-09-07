@@ -57,7 +57,7 @@ class PhotobookRequest(BaseModel):
 class PhotobookResponse(BaseModel):
     status: str
     message: str
-    results: Optional[Dict[str, List[str]]] = None
+    results: Optional[Dict] = None
     processing_stats: Optional[Dict] = None
 
 class PhotobookConfig(BaseModel):
@@ -196,7 +196,7 @@ class PhotobookService:
                 continue
         
         font_paths = [
-            # "./bidena-trial/Bidentrial.otf", 
+            # ./bidena-trial/Bidentrial.otf, 
             "/app/RusticRoadway.otf",
             "./RusticRoadway.otf"
         ]
@@ -758,17 +758,10 @@ class PhotobookService:
             
             # Step 3: Add covers to the beginning and end, and handle odd image count
             if front_cover_url:
-                # Create a new OrderedDict with Front Cover first
-                ordered = OrderedDict()
-                ordered["Front Cover"] = [front_cover_url]
-                for k, v in day_results.items():
-                    ordered[k] = v
-                day_results = ordered
                 logger.info(f"Front cover added: {front_cover_url}")
 
             # Count total images (excluding covers)
-            total_images = sum(len(urls) for day_name, urls in day_results.items() 
-                             if day_name not in ["Front Cover", "Back Cover"])
+            total_images = sum(len(urls) for day_name, urls in day_results.items())
             
             logger.info(f"Total images (excluding covers): {total_images}")
             
@@ -779,9 +772,8 @@ class PhotobookService:
                 
                 if blank_page_url:
                     # Find the last day and add blank page to it
-                    # Get all day names excluding covers, in order
-                    regular_days = [day_name for day_name in day_results.keys() 
-                                  if day_name not in ["Front Cover", "Back Cover"]]
+                    # Get all day names in order
+                    regular_days = list(day_results.keys())
                     
                     if regular_days:
                         last_day = regular_days[-1]  # Get the last day from the list
@@ -795,22 +787,26 @@ class PhotobookService:
                         logger.warning("No regular days found to add blank page to")
 
             if back_cover_url:
-                # Append Back Cover as the last entry
-                day_results["Back Cover"] = [back_cover_url]
                 logger.info(f"Back cover added: {back_cover_url}")
             
-            # Add cover generation stats
-            processing_stats["covers"] = {
-                "front_cover_generated": front_cover_url is not None,
-                "back_cover_generated": back_cover_url is not None,
-                "front_cover_url": front_cover_url,
-                "back_cover_url": back_cover_url
-            }
+            # Format response according to requested structure
+            formatted_days = []
+            for day_name, page_urls in day_results.items():
+                formatted_days.append({
+                    "name": day_name,
+                    "page_urls": page_urls
+                })
             
+            results = {
+                "Front Cover": front_cover_url,
+                "days": formatted_days,
+                "Back_cover": back_cover_url
+            }
+
             return PhotobookResponse(
                 status="success",
                 message=f"Successfully processed {len(request_data.days)} days with covers",
-                results=day_results,
+                results=results,
                 processing_stats=processing_stats
             )
             

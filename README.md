@@ -1,325 +1,282 @@
-# Photobook Service
+# Automated Photobook Generation Service
 
-A powerful FastAPI-based service for creating intelligent photobook pages with advanced image processing, clustering, and collage generation capabilities.
+A FastAPI-based service for creating photobooks with AI-generated covers, image filtering, clustering, and collage creation.
 
-## ✨ Features
+## Features
 
-- **🔍 Smart Image Filtering**: Automatically removes blurry and duplicate/similar images using:
-  - Blur detection with Laplacian variance analysis
-  - Similarity detection using perceptual hashing and feature clustering
-- **🎯 Intelligent Image Clustering**: Groups semantically similar images using Sentence Transformers with CLIP embeddings for efficient, memory-optimized clustering
-- **🎨 Advanced Collage Generation**: Creates beautiful treemap-style collages with:
-  - Optimal layouts and full canvas coverage
-  - Saliency-based cropping for better composition
-  - Customizable strategies (hierarchy, balanced, equal)
-- **📄 Styled Description Pages**: Generates beautifully formatted text pages for each day with fallback font support
-- **☁️ Cloud Upload**: Automatic upload of all generated content to ImgBB
-- **🚀 RESTful API**: Easy integration with web and mobile applications
-- **📊 Detailed Analytics**: Comprehensive processing statistics and health checks
-- **🐳 Deployment Ready**: Dockerized for local development and configured for Render.com deployment
+- **Image Filtering**: Remove blurry and similar images
+- **Image Clustering**: Group similar images together
+- **Collage Creation**: Generate treemap-style collages
+- **AI Cover Generation**: Create front and back covers using AI
+- **Configurable Processing**: Enable/disable specific features
+- **Description Pages**: Generate styled description pages for each day
 
-## 🚀 Quick Start
+## Installation
 
-### Prerequisites
+1. Install dependencies:
+```bash
+pip install -r requirements.txt
+```
 
-- Python 3.9+
-- pip
-- Docker (optional)
-- ImgBB API key ([Get one here](https://imgbb.com/))
+2. Set environment variables:
+```bash
+# Required for AI cover generation
+GEMINI_API_KEY=your_gemini_api_key
 
-### Installation
+# Required for image hosting
+IMGBB_API_KEY=your_imgbb_api_key
+```
 
-1. **Clone the repository**
-   ```bash
-   git clone <your-repo-url>
-   cd photobook-service
-   ```
+3. Run the service:
+```bash
+python Photobook_service.py
+```
 
-2. **Set up environment variables**
-   ```bash
-   # Create a .env file
-   echo "IMGBB_API_KEY=your_api_key_here" > .env
-   ```
+The service will be available at `http://localhost:8080`
+The service will be available at `https://travel-planner-agent-662093589669.europe-west1.run.app`
 
-3. **Install dependencies**
-   ```bash
-   pip install -r requirements.txt
-   ```
+## API Endpoints
 
-4. **Run the service**
-   ```bash
-   uvicorn Photobook_service:app --host 0.0.0.0 --port 8000 --reload
-   ```
+### 1. Health Check
 
-5. **Access the service**
-   - API: http://localhost:8000
-   - Health check: http://localhost:8000/health
-   - API docs: http://localhost:8000/docs
+**GET** `/`
+- **Description**: Basic health check
+- **Response**:
+```json
+{
+  "service": "Photobook Service",
+  "status": "running",
+  "version": "1.0.0",
+  "timestamp": "2025-09-07T10:30:00"
+}
+```
 
-## 📡 API Reference
+**GET** `/health`
+- **Description**: Detailed health check with service status
+- **Response**:
+```json
+{
+  "status": "healthy",
+  "services": {
+    "filter_service": "initialized",
+    "clustering_service": "initialized", 
+    "collage_generator": "initialized"
+  },
+  "timestamp": "2025-09-07T10:30:00"
+}
+```
 
-### Main Endpoint
+### 2. Process Photobook
 
-#### `POST /process-photobook`
-Process a complete photobook with multiple days.
-
-**Request Body:**
+**POST** `/process-photobook`
+- **Description**: Main endpoint to process a complete photobook
+- **Request Body**:
 ```json
 {
   "days": {
     "day1": {
-      "description": "We went to the sea and enjoyed the beautiful sunset...",
+      "description": "A beautiful day at the beach with family",
       "image_urls": [
         "https://example.com/image1.jpg",
-        "https://example.com/image2.jpg"
+        "https://example.com/image2.jpg",
+        "https://example.com/image3.jpg"
       ]
     },
     "day2": {
-      "description": "Mountain hiking adventure...",
+      "description": "Exploring the mountains and hiking trails",
       "image_urls": [
-        "https://example.com/image3.jpg",
-        "https://example.com/image4.jpg"
+        "https://example.com/image4.jpg",
+        "https://example.com/image5.jpg"
       ]
     }
   }
 }
 ```
 
-**Response:**
+- **Response**:
 ```json
 {
   "status": "success",
-  "message": "Successfully processed 2 days",
+  "message": "Successfully processed 2 days with covers",
   "results": {
-    "day1": [
-      "https://i.ibb.co/xxx/day1_description.jpg",
-      "https://i.ibb.co/xxx/day1_cluster_0_collage.jpg",
-      "https://i.ibb.co/xxx/day1_cluster_1_collage.jpg"
+    "Front Cover": "https://i.ibb.co/abc123/photobook-front-cover.jpg",
+    "days": [
+      {
+        "name": "day1",
+        "page_urls": [
+          "https://i.ibb.co/def456/day1-description.jpg",
+          "https://i.ibb.co/ghi789/day1-cluster-0-collage.jpg",
+          "https://i.ibb.co/jkl012/day1-cluster-1-collage.jpg"
+        ]
+      },
+      {
+        "name": "day2",
+        "page_urls": [
+          "https://i.ibb.co/mno345/day2-description.jpg",
+          "https://i.ibb.co/pqr678/day2-cluster-0-single.jpg",
+          "https://i.ibb.co/stu901/blank-page.jpg"
+        ]
+      }
     ],
-    "day2": [
-      "https://i.ibb.co/xxx/day2_description.jpg",
-      "https://i.ibb.co/xxx/day2_cluster_0_collage.jpg"
-    ]
-  },
-  "processing_stats": {
-    "day1": {
-      "filtering": {
-        "kept": 8,
-        "removed_blur": 2,
-        "removed_similarity": 1
-      },
-      "clustering": {
-        "num_clusters": 2
-      },
-      "collages_created": 2
-    }
+    "Back_cover": "https://i.ibb.co/vwx234/photobook-back-cover.jpg"
   }
 }
 ```
 
-### Additional Endpoints
 
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/` | Basic health check and service info |
-| `GET` | `/health` | Detailed health check with service status |
-| `POST` | `/process-day` | Process a single day (testing endpoint) |
+### 4. Configuration Management
 
-### Example Usage
-
-```bash
-curl -X POST "http://localhost:8000/process-day?day_name=test_day" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "description": "A wonderful photography session capturing the beauty of nature. We explored various landscapes and documented our journey through these stunning images.",
-    "image_urls": [
-      "https://i.ibb.co/x8LTGWnY/andy-holmes-D6-Tq-Ia-t-WRY-unsplash.jpg",
-      "https://i.ibb.co/xSfnm3pD/edgar-n-KC772-R-qog-unsplash.jpg",
-      "https://i.ibb.co/Mkts0K1s/fernando-alvarez-rodriguez-M7-Gdd-Pq-Jowg-unsplash.jpg",
-      "https://i.ibb.co/wFzHfbg9/francesca-saraco-d-S27-XGg-Ry-Q-unsplash.jpg"
-    ]
-  }'
-```
-### Response 
+**GET** `/config`
+- **Description**: Get current processing configuration
+- **Response**:
 ```json
 {
-    "status": "success",
-    "day_name": "test_day",
-    "result": {
-        "day_name": "test_day",
-        "original_image_count": 8,
-        "description_page": "https://i.ibb.co/5g7bPSHJ/test-day-description.jpg",
-        "collage_images": ["https://i.ibb.co/MDPw1gWR/test-day-cluster-0-collage.jpg", "https://i.ibb.co/zHsw0gcx/test-day-cluster-1-collage.jpg", "https://i.ibb.co/vCx0ZBt7/test-day-cluster-2-collage.jpg"],
-        "processing_stats": {
-            "filtering": {
-                "kept": 8,
-                "removed_blur": 0,
-                "removed_similarity": 0,
-                "total_removed": 0
-            },
-            "clustering": {
-                "num_clusters": 3,
-                "cluster_sizes": {
-                    "cluster_0": 4,
-                    "cluster_1": 2,
-                    "cluster_2": 2
-                }
-            },
-            "collages_created": 3
-        }
-    }
+  "status": "success",
+  "message": "Current configuration retrieved",
+  "current_config": {
+    "enable_blur_detection": true,
+    "enable_similarity_removal": true,
+    "enable_saliency_crop": true
+  }
 }
 ```
 
-
-## 🏗️ Project Structure
-
-```
-photobook-service/
-├── 📄 Photobook_service.py           # Main FastAPI application
-├── 🔍 Image_filter.py                # Image filtering and quality control
-├── 🎯 new_image_clustering.py        # Advanced image clustering with CLIP
-├── 🎨 TreeMap_collage_creation.py    # Intelligent collage generation
-├── 📋 requirements.txt               # Python dependencies
-├── 🐳 Dockerfile                     # Container configuration
-├── ⚙️ render.yaml                    # Render.com deployment config
-├── 📖 README.md                      # This documentation
-└── 🔐 .env                           # Environment variables (create this)
+**POST** `/config`
+- **Description**: Update processing configuration
+- **Request Body**:
+```json
+{
+  "enable_blur_detection": false,
+  "enable_similarity_removal": true,
+  "enable_saliency_crop": false
+}
 ```
 
-## 🐳 Docker Setup
+- **Response**:
+```json
+{
+  "status": "success",
+  "message": "Configuration updated successfully",
+  "current_config": {
+    "enable_blur_detection": false,
+    "enable_similarity_removal": true,
+    "enable_saliency_crop": false
+  }
+}
+```
 
-### Build and Run Locally
+## Configuration Options
 
+| Option | Default | Description |
+|--------|---------|-------------|
+| `enable_blur_detection` | `true` | Remove blurry images during filtering |
+| `enable_similarity_removal` | `true` | Remove similar/duplicate images |
+| `enable_saliency_crop` | `true` | Use saliency-based cropping in collages |
+
+## Example Usage
+
+### Using curl
+
+1. **Process a photobook**:
 ```bash
-# Build the image
-docker build -t photobook-service .
-
-# Run with environment file
-docker run -p 8000:8000 --env-file .env photobook-service
-
-# Or run with inline environment variable
-docker run -p 8000:8000 -e IMGBB_API_KEY=your_key_here photobook-service
+curl -X POST "http://localhost:8080/process-photobook" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "days": {
+      "vacation_day1": {
+        "description": "First day of our amazing vacation",
+        "image_urls": [
+          "https://example.com/beach1.jpg",
+          "https://example.com/beach2.jpg"
+        ]
+      }
+    }
+  }'
 ```
 
-## 🌐 Deployment on Render.com
-
-1. **Create a Web Service** on [Render.com](https://render.com)
-2. **Connect your GitHub repository**
-3. **Configure environment variables** in the Render dashboard:
-   - Go to Environment → Add Secret
-   - Set `IMGBB_API_KEY` with your API key
-4. **Deploy** - Render will automatically use the `render.yaml` configuration
-
-The service uses `/health` endpoint for health checks during deployment.
-
-## 🧪 Testing
-
-### Individual Module Testing
-
-Each module includes built-in test functions:
-
+2. **Update configuration**:
 ```bash
-# Test image filtering
-python Image_filter.py
-
-# Test clustering
-python new_image_clustering.py
-
-# Test collage generation
-python TreeMap_collage_creation.py
+curl -X POST "http://localhost:8080/config" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "enable_blur_detection": false,
+    "enable_similarity_removal": true,
+    "enable_saliency_crop": true
+  }'
 ```
 
-### API Testing
+3. **Check health**:
+```bash
+curl "http://localhost:8080/health"
+```
 
-Use tools like Postman, curl, or the built-in FastAPI docs at `/docs` to test the API endpoints.
+### Using Python requests
 
-## 🔧 Configuration
+```python
+import requests
 
-### Environment Variables
+# Process photobook
+data = {
+    "days": {
+        "day1": {
+            "description": "Beautiful sunset at the beach",
+            "image_urls": [
+                "https://example.com/sunset1.jpg",
+                "https://example.com/sunset2.jpg"
+            ]
+        }
+    }
+}
+
+response = requests.post("http://localhost:8080/process-photobook", json=data)
+result = response.json()
+print(result["results"])
+```
+
+## Processing Pipeline
+
+1. **Input Validation**: Validate request data and image URLs
+2. **AI Cover Generation**: Generate front and back covers using Gemini AI
+3. **For each day**:
+   - Create description page with styled text
+   - Filter images (remove blurry/similar if enabled)
+   - Cluster images using visual similarity
+   - Create collages for each cluster
+   - Upload all images to ImgBB
+4. **Post-processing**: Add blank pages if needed for even page count
+5. **Response**: Return structured URLs for all generated content
+
+## Error Handling
+
+All endpoints return error responses in this format:
+```json
+{
+  "status": "error",
+  "message": "Detailed error description"
+}
+```
+
+Common HTTP status codes:
+- `200`: Success
+- `400`: Bad Request (invalid input)
+- `500`: Internal Server Error
+
+## Dependencies
+
+- FastAPI
+- PIL (Pillow)
+- OpenCV
+- scikit-learn
+- numpy
+- requests
+- google-generativeai
+
+See `requirements.txt` for complete list.
+
+## Environment Variables
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `IMGBB_API_KEY` | Yes | API key for ImgBB image hosting service |
-
-### Custom Fonts
-
-The service supports custom fonts for description pages. Place font files in the project directory:
-- `EagleHorizonP.ttf`
-- `RusticRoadway.otf`
-
-If custom fonts are not found, the service will fallback to system default fonts.
-
-## 🔧 Troubleshooting
-
-### Common Issues
-
-| Issue | Solution |
-|-------|----------|
-| **Clustering fails** | Ensure `sentence-transformers` is properly installed |
-| **Upload errors** | Verify `IMGBB_API_KEY` is set and valid (check rate limits on free tier) |
-| **Font rendering issues** | Add custom font files to project directory |
-| **Memory errors** | Increase server resources or upgrade hosting plan |
-| **CUDA/PyTorch issues** | Service runs on CPU by default for better compatibility |
-
-### Debug Mode
-
-Run with debug logging:
-```bash
-uvicorn Photobook_service:app --host 0.0.0.0 --port 8000 --reload --log-level debug
-```
-
-## 🤝 Contributing
-
-We welcome contributions! Here's how to get started:
-
-1. **Fork the repository**
-2. **Create a feature branch**
-   ```bash
-   git checkout -b feature/amazing-feature
-   ```
-3. **Make your changes**
-4. **Add tests** if applicable
-5. **Commit your changes**
-   ```bash
-   git commit -m 'Add some amazing feature'
-   ```
-6. **Push to the branch**
-   ```bash
-   git push origin feature/amazing-feature
-   ```
-7. **Open a Pull Request**
-
-### Development Guidelines
-
-- Follow PEP 8 style guidelines
-- Add docstrings to all functions
-- Include tests for new features
-- Update documentation as needed
-
-## 📝 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 🙏 Acknowledgments
-
-- Built with [FastAPI](https://fastapi.tiangolo.com/)
-- Image processing powered by [OpenCV](https://opencv.org/)
-- Semantic clustering using [Sentence Transformers](https://www.sbert.net/)
-- Image hosting via [ImgBB](https://imgbb.com/)
-
-## 📞 Support
-
-If you encounter any issues or have questions:
-
-1. **Check the troubleshooting section** above
-2. **Search existing issues** on GitHub
-3. **Create a new issue** with:
-   - Detailed description of the problem
-   - Steps to reproduce
-   - Error logs (if applicable)
-   - Environment details
-
----
-
-**Made with ❤️ for creating beautiful photobook memories**
+| `GEMINI_API_KEY` | Optional | For AI cover generation |
+| `IMGBB_API_KEY` | Required | For image hosting |
+| `PORT` | Optional | Server port (default: 8080) |
