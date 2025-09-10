@@ -175,6 +175,191 @@ class ImageClusteringService:
             print(f"Error generating embedding for {url}: {e}")
             return None
     
+    def generate_batch_embeddings_from_images(self, image_urls: List[str], images: List[Image.Image]) -> Tuple[List[str], np.ndarray]:
+        """
+        Generate embeddings from pre-downloaded PIL images.
+        
+        Args:
+            image_urls: List of image URLs (for reference)
+            images: List of pre-downloaded PIL Image objects
+            
+        Returns:
+            Tuple of (valid_urls, embeddings_matrix)
+        """
+        valid_urls = []
+        embeddings = []
+        
+        if len(image_urls) != len(images):
+            print(f"Warning: URL count ({len(image_urls)}) doesn't match image count ({len(images)})")
+            return [], np.array([])
+        
+        # Batch processing for sentence transformers
+        if self.model is not None:
+            try:
+                # Filter out None images
+                valid_data = [(url, img) for url, img in zip(image_urls, images) if img is not None]
+                if not valid_data:
+                    print("No valid images provided!")
+                    return [], np.array([])
+                
+                valid_urls_temp, valid_images = zip(*valid_data)
+                valid_urls = list(valid_urls_temp)
+                
+                print(f"Batch encoding {len(valid_images)} pre-downloaded images...")
+                batch_embeddings = self.model.encode(list(valid_images), convert_to_numpy=True, batch_size=8)
+                
+                for embedding in batch_embeddings:
+                    embeddings.append(embedding.flatten())
+                    
+                print(f"Batch encoding successful!")
+                
+            except Exception as e:
+                print(f"Batch processing failed: {e}")
+                print("Falling back to individual processing...")
+                # Fall back to individual processing
+                valid_urls = []
+                embeddings = []
+        
+        # Individual processing (fallback or if no model)
+        if not embeddings:
+            for i, (url, pil_image) in enumerate(zip(image_urls, images), 1):
+                if pil_image is None:
+                    print(f"Skipping {i}/{len(image_urls)}: {url} (image is None)")
+                    continue
+                    
+                print(f"Processing {i}/{len(image_urls)}: {url}")
+                
+                embedding = self.generate_embedding_from_image(pil_image)
+                
+                if embedding is not None:
+                    valid_urls.append(url)
+                    embeddings.append(embedding)
+                    print(f"  → Embedding generated successfully")
+                else:
+                    print(f"  → Failed to generate embedding")
+        
+        if not embeddings:
+            print("No valid embeddings generated!")
+            return [], np.array([])
+        
+        embeddings_matrix = np.vstack(embeddings)
+        print(f"Generated embeddings matrix shape: {embeddings_matrix.shape}")
+        
+        return valid_urls, embeddings_matrix
+
+    def generate_embedding_from_image(self, pil_image: Image.Image) -> Optional[np.ndarray]:
+        """
+        Generate embedding from a PIL Image object.
+        
+        Args:
+            pil_image: PIL Image object
+            
+        Returns:
+            Feature embedding as numpy array or None if failed
+        """
+        try:
+            if self.model is not None:
+                # Use sentence transformer model for embedding
+                embedding = self.model.encode([pil_image], convert_to_numpy=True)
+                return embedding[0].flatten()
+            else:
+                # Use basic visual features as fallback
+                return self.extract_visual_features(pil_image)
+                
+        except Exception as e:
+            print(f"Error generating embedding from PIL image: {str(e)}")
+            return None
+
+    def cluster_images_from_cache(self, image_urls: List[str], images: List[Image.Image],
+                                 max_clusters: int = 10,
+                                 min_cluster_size: int = 2,
+                                 prefer_method: str = "silhouette") -> Dict[str, List[str]]:
+        """
+        Cluster images using pre-downloaded images to avoid re-downloading.
+        
+        Args:
+            image_urls: List of image URLs (for reference)
+            images: List of pre-downloaded PIL Image objects
+            max_clusters: Maximum number of clusters to create
+            min_cluster_size: Minimum images per cluster
+            prefer_method: Preferred clustering method ("silhouette", "elbow", "dbscan")
+            
+        Returns:
+            Dictionary with cluster names as keys and lists of image URLs as values
+        """
+        print(f"Starting image clustering for {len(image_urls)} pre-downloaded images...")
+        
+        if not image_urls or not images:
+            return {}
+        
+        if len(image_urls) == 1:
+            return {"cluster_0": image_urls}
+        
+        # Step 1: Generate embeddings from pre-downloaded images
+        valid_urls, embeddings = self.generate_batch_embeddings_from_images(image_urls, images)
+        
+        if len(valid_urls) == 0:
+            print("No valid images found for clustering")
+            return {}
+        
+        if len(valid_urls) == 1:
+            return {"cluster_0": valid_urls}
+        
+        # Step 2: Determine optimal number of clusters
+        optimal_k, method_used = self.determine_optimal_clusters(embeddings, prefer_method)
+        
+        # Cap the number of clusters
+        optimal_k = min(optimal_k, max_clusters, len(valid_urls))
+        
+        print(f"\n=== CLUSTERING DECISION ===")
+        print(f"Method used: {method_used}")
+        print(f"Number of clusters: {optimal_k}")
+        print("=" * 30)
+        
+        # Step 3: Perform final clustering (reuse existing logic)
+        try:
+            if prefer_method == "dbscan" and method_used == "dbscan":
+                # Use DBSCAN if it was the chosen method
+                _, dbscan_labels = self.cluster_with_dbscan(embeddings)
+                if dbscan_labels is not None:
+                    labels = dbscan_labels
+                else:
+                    # Fallback to KMeans
+                    kmeans = KMeans(n_clusters=optimal_k, random_state=42, n_init=10)
+                    labels = kmeans.fit_predict(embeddings)
+            else:
+                # Use KMeans
+                kmeans = KMeans(n_clusters=optimal_k, random_state=42, n_init=10)
+                labels = kmeans.fit_predict(embeddings)
+            
+            # Group URLs by cluster
+            clusters = defaultdict(list)
+            for url, label in zip(valid_urls, labels):
+                if label != -1:  # Ignore noise points from DBSCAN
+                    clusters[f"cluster_{label}"].append(url)
+            
+            # Remove empty clusters and very small clusters if min_cluster_size > 1
+            if min_cluster_size > 1:
+                clusters = {name: urls for name, urls in clusters.items() 
+                           if len(urls) >= min_cluster_size}
+            
+            # If no clusters meet the minimum size, create one cluster with all images
+            if not clusters:
+                clusters = {"cluster_0": valid_urls}
+            
+            # Log cluster information
+            print(f"\n=== CLUSTERING COMPLETE ===")
+            print(f"Total clusters created: {len(clusters)}")
+            for cluster_name, urls in clusters.items():
+                print(f"{cluster_name}: {len(urls)} images")
+            
+            return dict(clusters)
+            
+        except Exception as e:
+            print(f"Clustering failed: {str(e)}")
+            # Return all images in a single cluster as fallback
+            return {"cluster_0": valid_urls}
+
     def generate_batch_embeddings(self, image_urls: List[str]) -> Tuple[List[str], np.ndarray]:
         """
         Generate embeddings for a batch of image URLs.

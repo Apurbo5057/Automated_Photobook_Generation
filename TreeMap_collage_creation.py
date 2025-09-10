@@ -280,6 +280,112 @@ class TreemapCollageGenerator:
         
         return np.array(border_img)
     
+    def create_collage_from_images(self, image_urls: List[str], images: List[Image.Image],
+                                  size_strategy: str = "hierarchy",
+                                  bg_color: Tuple[int, int, int] = (240, 236, 220),
+                                  border_color: Tuple[int, int, int] = (255, 255, 255),
+                                  treemap_boost: float = 1.25) -> np.ndarray:
+        """
+        Create a treemap collage from pre-downloaded PIL images to avoid re-downloading.
+        
+        Args:
+            image_urls: List of image URLs (for reference)
+            images: List of pre-downloaded PIL Image objects
+            size_strategy: Layout strategy ("hierarchy", "balanced", "equal")
+            bg_color: Background color as RGB tuple
+            border_color: Border color as RGB tuple  
+            treemap_boost: Boost factor for smallest tiles
+            
+        Returns:
+            Collage as numpy array
+            
+        Raises:
+            ValueError: If no valid images found
+            RuntimeError: If layout generation fails
+        """
+        if not image_urls or not images:
+            raise ValueError("No image URLs or images provided")
+        
+        if len(image_urls) != len(images):
+            print(f"Warning: URL count ({len(image_urls)}) doesn't match image count ({len(images)})")
+        
+        # Filter out None images
+        valid_data = [(url, img) for url, img in zip(image_urls, images) if img is not None]
+        if not valid_data:
+            raise ValueError("No valid images provided")
+        
+        valid_urls, valid_images = zip(*valid_data)
+        num_images = len(valid_images)
+        
+        print(f"Creating treemap collage with {num_images} pre-downloaded images (stretch resize)...")
+        
+        # Generate treemap layout
+        success = self.generate_treemap_layout(num_images, size_strategy, treemap_boost)
+        if not success:
+            raise RuntimeError("Failed to generate treemap layout")
+        
+        # Create canvas
+        collage = np.full((self.canvas_height, self.canvas_width, 3), bg_color, dtype=np.uint8)
+        
+        # Process pre-downloaded images
+        processed_images = []
+        for i, (url, pil_image) in enumerate(zip(valid_urls, valid_images)):
+            try:
+                # Convert PIL image to numpy array
+                img_array = np.array(pil_image)
+
+                if self.enable_saliency_crop:
+                    # Apply saliency cropping if enabled using array-based API
+                    img_array = self.saliency_cropper.crop_image_from_array(
+                        img_array,
+                        method='spectral',
+                        padding_ratio=0.1,
+                        min_area_ratio=0.01,
+                        crop_mode='auto'
+                    )
+                
+                if img_array is not None:
+                    processed_images.append((i, img_array))
+                else:
+                    print(f"Skipping failed image processing: {url}")
+            except Exception as e:
+                print(f"Error processing cached image {url}: {str(e)}")
+                continue
+        
+        if not processed_images:
+            raise ValueError("No images could be processed successfully")
+        
+        # Place images in layout
+        for img_index, img_array in processed_images:
+            if img_index < len(self.rectangles):
+                rect = self.rectangles[img_index]
+                
+                # Calculate target dimensions (accounting for border)
+                target_w = max(1, rect.width - 2 * self.border_size)
+                target_h = max(1, rect.height - 2 * self.border_size)
+                
+                # Resize with stretch (like designer layout)
+                fitted_img = self._resize_stretch(img_array, target_w, target_h)
+                
+                # Add border
+                img_with_border = self.add_border(fitted_img, border_color, self.border_size)
+                
+                # Place in collage (with bounds checking)
+                img_h, img_w = img_with_border.shape[:2]
+                end_y = min(rect.y + img_h, self.canvas_height)
+                end_x = min(rect.x + img_w, self.canvas_width)
+                
+                collage[rect.y:end_y, rect.x:end_x] = img_with_border[:end_y-rect.y, :end_x-rect.x]
+        
+        # Calculate utilization
+        total_area = self.canvas_width * self.canvas_height
+        used_area = sum(rect.area for rect in self.rectangles[:len(processed_images)])
+        utilization = (used_area / total_area) * 100
+        
+        print(f"Treemap collage complete! Canvas utilization: {utilization:.1f}%")
+        
+        return collage
+
     def create_collage(self, image_urls: List[str], 
                     size_strategy: str = "hierarchy",
                     bg_color: Tuple[int, int, int] = (240, 236, 220),

@@ -77,6 +77,9 @@ class PhotobookService:
         logger.info("Initializing PhotobookService...")
         
         try:
+            # Initialize image cache to avoid downloading same images multiple times
+            self.image_cache = {}  # URL -> PIL Image cache
+            
             self.imgbb_api_key = os.getenv("IMGBB_API_KEY") or "ab0d5d0d0a2c3ae40977a208fb983801"
             self.imgbb_upload_url = "https://api.imgbb.com/1/upload"
             
@@ -108,13 +111,13 @@ class PhotobookService:
             self.filter_service = ImageFilterService(
                 blur_threshold=100.0,
                 similarity_threshold=0.90,
-                request_timeout=60
+                request_timeout=120
             )
             logger.info("ImageFilterService initialized successfully")
             
             logger.info("Initializing ImageClusteringService...")
             self.clustering_service = ImageClusteringService(
-                request_timeout=60
+                request_timeout=120
             )
             logger.info("ImageClusteringService initialized successfully")
             
@@ -347,7 +350,7 @@ class PhotobookService:
                 data['name'] = filename
             
             # Upload to ImgBB
-            response = requests.post(self.imgbb_upload_url, data=data, timeout=60)
+            response = requests.post(self.imgbb_upload_url, data=data, timeout=120)
             response.raise_for_status()
             
             result = response.json()
@@ -479,9 +482,46 @@ class PhotobookService:
                 logger.info(f"Using default back cover: {self.default_back_cover_url}")
                 return self.default_back_cover_url
     
+    def download_and_cache_image(self, url: str) -> Optional[Image.Image]:
+        """
+        Download image with caching to avoid multiple downloads of the same URL.
+        
+        Args:
+            url: Image URL to download
+            
+        Returns:
+            PIL Image object or None if failed
+        """
+        # Check if already cached
+        if url in self.image_cache:
+            logger.debug(f"Using cached image for {url}")
+            return self.image_cache[url]
+        
+        try:
+            response = requests.get(url, timeout=120, stream=True)
+            response.raise_for_status()
+            
+            image = Image.open(io.BytesIO(response.content))
+            if image.mode != 'RGB':
+                image = image.convert('RGB')
+            
+            # Cache the image
+            self.image_cache[url] = image
+            logger.debug(f"Downloaded and cached image from {url}")
+            return image
+            
+        except Exception as e:
+            logger.error(f"Failed to download and cache image from {url}: {str(e)}")
+            return None
+
+    def clear_image_cache(self):
+        """Clear the image cache to free memory"""
+        self.image_cache.clear()
+        logger.info("Image cache cleared")
+
     def download_and_convert_image(self, url: str) -> Optional[np.ndarray]:
         """
-        Download image from URL and convert to numpy array.
+        Download image from URL and convert to numpy array using cache.
         
         Args:
             url: Image URL to download
@@ -490,17 +530,15 @@ class PhotobookService:
             Image as numpy array or None if failed
         """
         try:
-            response = requests.get(url, timeout=30, stream=True)
-            response.raise_for_status()
-            
-            image = Image.open(io.BytesIO(response.content))
-            if image.mode != 'RGB':
-                image = image.convert('RGB')
+            # Use cached download method
+            image = self.download_and_cache_image(url)
+            if image is None:
+                return None
             
             return np.array(image)
             
         except Exception as e:
-            logger.error(f"Failed to download and convert image from {url}: {str(e)}")
+            logger.error(f"Failed to convert cached image from {url}: {str(e)}")
             return None
     
     def resize_cover_to_canvas(self, image_array: np.ndarray) -> np.ndarray:
@@ -593,40 +631,80 @@ class PhotobookService:
             else:
                 logger.warning(f"Failed to upload description page for {day_name}")
             
-            # Step 2: Filter images (remove blurry and similar images) - based on configuration
+            # Step 2: Pre-download all images once to avoid multiple downloads
             if not day_data.image_urls:
                 logger.info(f"No images to process for {day_name}")
                 return results
             
-            # Apply filtering based on configuration
+            logger.info(f"Pre-downloading {len(day_data.image_urls)} images for {day_name}")
+            downloaded_images = []
+            valid_urls = []
+            
+            for i, url in enumerate(day_data.image_urls, 1):
+                logger.info(f"Downloading {i}/{len(day_data.image_urls)}: {url}")
+                pil_image = self.download_and_cache_image(url)
+                if pil_image is not None:
+                    downloaded_images.append(pil_image)
+                    valid_urls.append(url)
+                    logger.info(f"  → Downloaded successfully")
+                else:
+                    downloaded_images.append(None)
+                    logger.warning(f"  → Failed to download")
+            
+            # Filter out None images for further processing
+            filtered_data = [(url, img) for url, img in zip(day_data.image_urls, downloaded_images) if img is not None]
+            if not filtered_data:
+                logger.info(f"No images could be downloaded for {day_name}")
+                return results
+            
+            filtered_urls, filtered_images = zip(*filtered_data)
+            filtered_urls = list(filtered_urls)
+            filtered_images = list(filtered_images)
+            
+            logger.info(f"Successfully downloaded {len(filtered_images)}/{len(day_data.image_urls)} images")
+            
+            # Step 3: Apply filtering based on configuration (TODO: implement filtering with cached images)
             if self.config.enable_blur_detection or self.config.enable_similarity_removal:
                 logger.info(f"Filtering images for {day_name} (blur: {self.config.enable_blur_detection}, similarity: {self.config.enable_similarity_removal})")
+                # For now, use original filtering method as fallback
                 filter_results = self.filter_service.filter_images(
-                    day_data.image_urls, 
+                    filtered_urls, 
                     keep_best_quality=True
                 )
-                filtered_urls = filter_results['filtered_urls']
+                final_urls = filter_results['filtered_urls']
+                
+                # Map filtered URLs back to cached images
+                final_images = []
+                for url in final_urls:
+                    if url in self.image_cache:
+                        final_images.append(self.image_cache[url])
+                    else:
+                        logger.warning(f"Filtered URL {url} not found in cache")
+                        final_images.append(None)
+                
                 results['processing_stats']['filtering'] = filter_results['statistics']
-                logger.info(f"Filtered {len(day_data.image_urls)} -> {len(filtered_urls)} images")
+                logger.info(f"Filtered {len(filtered_urls)} -> {len(final_urls)} images")
             else:
                 logger.info(f"Skipping filtering for {day_name} (disabled in configuration)")
-                filtered_urls = day_data.image_urls
+                final_urls = filtered_urls
+                final_images = filtered_images
                 results['processing_stats']['filtering'] = {
                     'original_count': len(day_data.image_urls),
-                    'filtered_count': len(day_data.image_urls),
+                    'filtered_count': len(final_urls),
                     'removed_count': 0,
                     'blur_removed': 0,
                     'similarity_removed': 0
                 }
             
-            if not filtered_urls:
+            if not final_urls:
                 logger.info(f"No images remaining after filtering for {day_name}")
                 return results
             
-            # Step 3: Cluster images
-            logger.info(f"Clustering images for {day_name}")
-            clusters = self.clustering_service.cluster_images(
-                filtered_urls,
+            # Step 4: Cluster images using cached images
+            logger.info(f"Clustering {len(final_urls)} images for {day_name}")
+            clusters = self.clustering_service.cluster_images_from_cache(
+                final_urls,
+                final_images,
                 max_clusters=6,
                 min_cluster_size=1,  # Allow single image clusters
                 prefer_method="silhouette"
@@ -639,18 +717,28 @@ class PhotobookService:
             
             logger.info(f"Created {len(clusters)} clusters for {day_name}")
             
-            # Step 4: Create collages for each cluster
+            # Step 5: Create collages for each cluster using cached images
             collage_urls = []
             
             for cluster_idx, (cluster_name, cluster_urls) in enumerate(clusters.items()):
                 logger.info(f"Processing cluster {cluster_name} with {len(cluster_urls)} images")
                 
                 try:
+                    # Get cached images for this cluster
+                    cluster_images = []
+                    for url in cluster_urls:
+                        if url in self.image_cache:
+                            cluster_images.append(self.image_cache[url])
+                        else:
+                            logger.warning(f"Cluster URL {url} not found in cache")
+                            cluster_images.append(None)
+                    
                     if len(cluster_urls) == 1:
                         # Single image - create collage with just one image
                         logger.info(f"Creating single image collage for cluster {cluster_name}")
-                        single_collage = self.collage_generator.create_collage(
+                        single_collage = self.collage_generator.create_collage_from_images(
                             image_urls=cluster_urls,
+                            images=cluster_images,
                             size_strategy="balanced",
                             bg_color=(240, 236, 220),  # Deep creamy background to match description pages
                             border_color=(255, 255, 255)
@@ -662,13 +750,12 @@ class PhotobookService:
                             logger.info(f"Single image collage uploaded: {single_url}")
                     else:
                         # Multiple images - create collage
-                        collage = self.collage_generator.create_collage(
+                        collage = self.collage_generator.create_collage_from_images(
                             image_urls=cluster_urls,
+                            images=cluster_images,
                             size_strategy="balanced",
                             bg_color=(240, 236, 220),  # Deep creamy background to match description pages
-                            border_color=(255, 255, 255),
-                            saliency_method='spectral',
-                            saliency_padding=0.1
+                            border_color=(255, 255, 255)
                         )
                         
                         # Upload collage
@@ -686,6 +773,9 @@ class PhotobookService:
             results['processing_stats']['collages_created'] = len(collage_urls)
             
             logger.info(f"Completed processing {day_name}: {len(collage_urls)} collages created")
+            
+            # Clear cache for this day to free memory (optional)
+            # self.clear_image_cache()
             
         except Exception as e:
             logger.error(f"Error processing {day_name}: {str(e)}")
@@ -818,6 +908,10 @@ class PhotobookService:
                 status="error",
                 message=f"Failed to process photobook: {str(e)}"
             )
+        finally:
+            # Clear image cache after processing to free memory
+            logger.info("Clearing image cache to free memory")
+            self.clear_image_cache()
 
 # Global service instance - will be initialized on first use
 photobook_service = None
