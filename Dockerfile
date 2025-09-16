@@ -28,7 +28,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application code
 COPY . .
 
-# Make startup script executable
+# Make startup scripts executable
 RUN chmod +x startup.sh test_startup.py
 
 # Create a non-root user for security
