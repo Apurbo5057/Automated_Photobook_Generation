@@ -98,8 +98,8 @@ class PhotobookService:
             self.pollinations_url = "https://image.pollinations.ai/prompt"
             
             # Default fallback cover URLs
-            self.default_front_cover_url = "https://i.ibb.co/1GMNW18z/Photobook-Front-Cover-Page-full-page-artwork-with-no-borders-or-background-gaps-Theme-Extract-the-ma.jpg"
-            self.default_back_cover_url = "https://i.ibb.co/24c5fpN/photobook-back-cover.jpg"
+            self.default_front_cover_url = "https://i.ibb.co/jkSd87H6/epic-swiss-alps-landscape-photography-towering-snow-capped-mountain-peaks-against-soft-blue-sky-tr.jpg"
+            self.default_back_cover_url = "https://i.ibb.co/6x3H6nr/photobook-back-cover.jpg"
             
             # Default configuration
             self.config = PhotobookConfig()
@@ -110,7 +110,7 @@ class PhotobookService:
             logger.info("Initializing ImageFilterService...")
             self.filter_service = ImageFilterService(
                 blur_threshold=100.0,
-                similarity_threshold=0.90,
+                similarity_threshold=0.99,
                 request_timeout=120
             )
             logger.info("ImageFilterService initialized successfully")
