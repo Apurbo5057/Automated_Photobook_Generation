@@ -10,9 +10,25 @@ from typing import Optional, Tuple, Union
 
 class SaliencyCropper:
     def __init__(self):
-        # Initialize different saliency detectors
-        self.spectral_saliency = cv2.saliency.StaticSaliencySpectralResidual_create()
-        self.fine_grained_saliency = cv2.saliency.StaticSaliencyFineGrained_create()
+        # Initialize different saliency detectors with fallback
+        self.saliency_available = False
+        self.spectral_saliency = None
+        self.fine_grained_saliency = None
+        
+        try:
+            # Try to initialize saliency detectors
+            self.spectral_saliency = cv2.saliency.StaticSaliencySpectralResidual_create()
+            self.fine_grained_saliency = cv2.saliency.StaticSaliencyFineGrained_create()
+            self.saliency_available = True
+            print("Saliency detection initialized successfully")
+        except AttributeError as e:
+            print(f"Warning: OpenCV saliency module not available ({e})")
+            print("Falling back to center cropping. Install opencv-contrib-python for saliency features.")
+            self.saliency_available = False
+    
+    def is_saliency_available(self) -> bool:
+        """Check if saliency detection is available"""
+        return self.saliency_available
     
     def load_image_from_path(self, image_path):
         """Load and validate image from file path"""
@@ -71,6 +87,20 @@ class SaliencyCropper:
     
     def compute_saliency(self, image, method='spectral'):
         """Compute saliency map using specified method"""
+        if not self.saliency_available:
+            # Fallback: create a simple center-focused saliency map
+            h, w = image.shape[:2]
+            saliency_map = np.zeros((h, w), dtype=np.float32)
+            
+            # Create a gradient that's highest in the center
+            center_x, center_y = w // 2, h // 2
+            y, x = np.ogrid[:h, :w]
+            distances = np.sqrt((x - center_x)**2 + (y - center_y)**2)
+            max_distance = np.sqrt(center_x**2 + center_y**2)
+            saliency_map = 1.0 - (distances / max_distance)
+            
+            return saliency_map
+        
         if method == 'spectral':
             detector = self.spectral_saliency
         else:

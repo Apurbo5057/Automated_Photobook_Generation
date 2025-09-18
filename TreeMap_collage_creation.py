@@ -60,6 +60,10 @@ class TreemapCollageGenerator:
         self.enable_saliency_crop = enable_saliency_crop
         if self.enable_saliency_crop:
             self.saliency_cropper = SaliencyCropper()
+            if not self.saliency_cropper.is_saliency_available():
+                print("Warning: Saliency detection not available, using fallback center cropping")
+        else:
+            self.saliency_cropper = None
         
     def download_image(self, url: str, timeout: int = 30) -> Optional[np.ndarray]:
         """
